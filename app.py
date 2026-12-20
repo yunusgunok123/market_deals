@@ -1,0 +1,606 @@
+import json
+from datetime import datetime, timedelta
+from typing import List, Optional
+
+import fitz  # PyMuPDF
+import pandas as pd
+import streamlit as st
+from google import genai
+from google.genai import types
+from pydantic import BaseModel, Field
+from streamlit_gsheets import GSheetsConnection
+
+# ---------------------------------------------------------------------------
+# PAGE CONFIG & HARDCODED CONSTANTS
+# ---------------------------------------------------------------------------
+st.set_page_config(
+    page_title="Market İndirimleri",
+    page_icon="🛒",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+MODEL_NAME = "gemini-3.1-flash-lite"  # Change to "gemini-2.5-flash" if needed
+IMAGE_TARGET_WIDTH = 1300
+JPEG_QUALITY = 75
+BATCH_SIZE = 3
+
+CATEGORIES = [
+    "Tümü",
+    "Et ve Balık",
+    "Meyve ve Sebze",
+    "Süt Ürünleri ve Peynir",
+    "Atıştırmalık ve İçecek",
+    "Diğer Gıda",
+    "Diğer",
+]
+
+SHEET_COLUMNS = [
+    "market",
+    "folder_date",
+    "product_name_tr",
+    "original_name",
+    "category",
+    "deal_price",
+    "unit_size",
+    "price_per_kg_or_l",
+    "priority_score",
+    "score_reason_tr",
+    "is_liked",
+]
+
+# Edit your personal preferences here in code whenever you want
+SCORING_PREFERENCES = """
+- We generally buy a lot of meat (et/tavuk/balık), fruits, and vegetables.
+- Price per kilo/liter matters most, adjusted by product type (e.g. a €0.20/kg difference matters for potatoes, NOT for meat).
+- We care about quality: penalize items with too much bone/water/fat or fake deals where the price didn't really drop.
+- We also care about cheap chocolate bars and cheap off-brand cola (we don't care about cola brand).
+- For liked items (provided separately), focus on the TYPE of product regardless of brand: give them a high score (8-10) ONLY when their price drops noticeably compared to other weeks or markets.
+- Compare prices across the 4-week window (2 weeks before, 1 week before, this week, next week) and across all markets (NL & DE).
+- Keep `score_reason_tr` extremely concise (max 6-8 words in Turkish).
+"""
+
+# ---------------------------------------------------------------------------
+# MOBILE-FIRST CUSTOM CSS
+# ---------------------------------------------------------------------------
+st.markdown(
+    """
+    <style>
+    .block-container {
+        padding-top: 1rem;
+        padding-bottom: 5.5rem;
+        padding-left: 0.75rem;
+        padding-right: 0.75rem;
+    }
+    /* Floating Bottom-Right Action Bar */
+    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) {
+        position: fixed;
+        bottom: 16px;
+        right: 16px;
+        z-index: 9999;
+        width: auto !important;
+        background: rgba(25, 25, 30, 0.90);
+        backdrop-filter: blur(8px);
+        padding: 6px 10px;
+        border-radius: 999px;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.35);
+        gap: 6px !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) button {
+        border-radius: 999px !important;
+        padding: 0.35rem 0.65rem !important;
+        min-height: 40px !important;
+        font-size: 1.15rem !important;
+    }
+    .status-dot {
+        display: inline-block;
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        margin-left: 6px;
+        vertical-align: middle;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+# ---------------------------------------------------------------------------
+# PYDANTIC SCHEMAS FOR GEMINI
+# ---------------------------------------------------------------------------
+class FolderMeta(BaseModel):
+    market: str = Field(
+        description="Normalized market name INCLUDING country code, e.g. 'Lidl NL', 'Lidl DE', 'Aldi NL', 'Aldi DE', 'Albert Heijn NL'"
+    )
+    folder_date: str = Field(
+        description="Start date of the folder week in DD-MM-YYYY format"
+    )
+
+class ExtractedDeal(BaseModel):
+    product_name_tr: str = Field(description="Short Turkish product name")
+    original_name: str = Field(
+        description="Original Dutch or German product name from the flyer"
+    )
+    category: str = Field(
+        description="Must be one of: Et ve Balık, Meyve ve Sebze, Süt Ürünleri ve Peynir, Atıştırmalık ve İçecek, Diğer Gıda, Diğer"
+    )
+    deal_price: float = Field(description="Final deal price in Euros")
+    unit_size: str = Field(
+        description="Weight, volume or count, e.g. '500g', '1L', '10lu'"
+    )
+    price_per_kg_or_l: str = Field(
+        description="Calculated or printed price per kg or L, e.g. '€8.99/kg' or empty if N/A"
+    )
+
+class DealBatch(BaseModel):
+    deals: List[ExtractedDeal]
+
+class ScoredItem(BaseModel):
+    row_index: int
+    priority_score: int = Field(ge=1, le=10)
+    score_reason_tr: str = Field(
+        description="Very concise Turkish reason (max 6-8 words)"
+    )
+
+class ScoreBatch(BaseModel):
+    scores: List[ScoredItem]
+
+# ---------------------------------------------------------------------------
+# HELPERS: GOOGLE SHEETS & DATES
+# ---------------------------------------------------------------------------
+@st.cache_resource
+def get_gsheets_conn():
+    return st.connection("gsheets", type=GSheetsConnection)
+
+@st.cache_resource
+def get_gemini_client():
+    return genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
+
+def load_deals_df() -> pd.DataFrame:
+    conn = get_gsheets_conn()
+    try:
+        df = conn.read(worksheet="deals", ttl=0)
+    except Exception:
+        return pd.DataFrame(columns=SHEET_COLUMNS)
+    if df is None or df.empty:
+        return pd.DataFrame(columns=SHEET_COLUMNS)
+    for col in SHEET_COLUMNS:
+        if col not in df.columns:
+            df[col] = ""
+    df = df[SHEET_COLUMNS].copy()
+    df["deal_price"] = pd.to_numeric(df["deal_price"], errors="coerce")
+    df["priority_score"] = pd.to_numeric(df["priority_score"], errors="coerce")
+    df["is_liked"] = df["is_liked"].astype(str).str.lower().isin(["true", "1", "yes"])
+    df["market"] = df["market"].astype(str).str.strip()
+    df["folder_date"] = df["folder_date"].astype(str).str.strip()
+    return df
+
+def save_deals_df(df: pd.DataFrame):
+    conn = get_gsheets_conn()
+    out = df[SHEET_COLUMNS].copy()
+    conn.update(worksheet="deals", data=out)
+
+def get_monday_of_week(d: datetime) -> datetime:
+    return d - timedelta(days=d.weekday())
+
+def parse_dmy(date_str: str) -> Optional[datetime]:
+    try:
+        return datetime.strptime(date_str.strip(), "%d-%m-%Y")
+    except Exception:
+        return None
+
+def format_dmy(dt: datetime) -> str:
+    return dt.strftime("%d-%m-%Y")
+
+def pdf_page_to_jpeg(page: fitz.Page, target_width: int = IMAGE_TARGET_WIDTH) -> bytes:
+    scale = target_width / page.rect.width
+    mat = fitz.Matrix(scale, scale)
+    pix = page.get_pixmap(matrix=mat, colorspace=fitz.csRGB, alpha=False)
+    return pix.tobytes("jpeg", jpg_quality=JPEG_QUALITY)
+
+# ---------------------------------------------------------------------------
+# GEMINI PROCESSING (STAGE 1: PARSE, STAGE 2: SCORE)
+# ---------------------------------------------------------------------------
+def detect_folder_meta(pdf_bytes: bytes, known_markets: List[str]) -> FolderMeta:
+    client = get_gemini_client()
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    first_page_jpg = pdf_page_to_jpeg(doc[0])
+    doc.close()
+
+    prompt = f"""
+    Look at page 1 of this supermarket flyer.
+    1. Identify the supermarket brand and detect the country (NL or DE) from the language (Dutch = NL, German = DE).
+    2. Normalize the market name against this list of already-known markets if it matches: {known_markets}
+       (e.g., if you see LIDL in Dutch, return 'Lidl NL', NOT 'LIDL').
+    3. Find the start date of the weekly folder and return it as DD-MM-YYYY.
+    """
+    resp = client.models.generate_content(
+        model=MODEL_NAME,
+        contents=[
+            types.Part.from_bytes(data=first_page_jpg, mime_type="image/jpeg"),
+            prompt,
+        ],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=FolderMeta,
+            temperature=0.0,
+        ),
+    )
+    return FolderMeta.model_validate_json(resp.text)
+
+def extract_deals_from_pdf(pdf_bytes: bytes, progress_bar) -> List[dict]:
+    client = get_gemini_client()
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    total_pages = len(doc)
+    all_deals: List[dict] = []
+
+    extract_prompt = """
+    Extract ALL product deals/offers visible on these supermarket flyer pages.
+    Rules:
+    - Translate product_name_tr concisely into Turkish. Keep original_name in Dutch/German.
+    - Category must be one of:
+      * 'Et ve Balık' (meat, chicken, fish)
+      * 'Meyve ve Sebze' (fruits, vegetables)
+      * 'Süt Ürünleri ve Peynir' (milk, cheese, yogurt, butter)
+      * 'Atıştırmalık ve İçecek' (chocolate, snacks, cola, drinks)
+      * 'Diğer Gıda' (bread, pasta, oil, sauces, frozen food, etc.)
+      * 'Diğer' (clothes, tools, cleaning, non-food)
+    - deal_price is the final discounted price in Euros as a float.
+    - Calculate price_per_kg_or_l if weight/volume is shown and it's not already printed (e.g. '€8.99/kg').
+    - Skip non-product banner ads or page numbers.
+    """
+
+    for start_idx in range(0, total_pages, BATCH_SIZE):
+        end_idx = min(start_idx + BATCH_SIZE, total_pages)
+        parts = []
+        for p in range(start_idx, end_idx):
+            jpg_bytes = pdf_page_to_jpeg(doc[p])
+            parts.append(types.Part.from_bytes(data=jpg_bytes, mime_type="image/jpeg"))
+        parts.append(extract_prompt)
+
+        resp = client.models.generate_content(
+            model=MODEL_NAME,
+            contents=parts,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=DealBatch,
+                temperature=0.1,
+            ),
+        )
+        batch = DealBatch.model_validate_json(resp.text)
+        for d in batch.deals:
+            all_deals.append(d.model_dump())
+        progress_bar.progress(
+            end_idx / total_pages, text=f"Sayfa {end_idx}/{total_pages} işleniyor..."
+        )
+
+    doc.close()
+    return all_deals
+
+def run_scoring(df: pd.DataFrame, active_week_dt: datetime) -> pd.DataFrame:
+    client = get_gemini_client()
+    # 4-week window: 2 weeks before, 1 week before, this week, next week
+    valid_weeks = {
+        format_dmy(active_week_dt - timedelta(days=14)),
+        format_dmy(active_week_dt - timedelta(days=7)),
+        format_dmy(active_week_dt),
+        format_dmy(active_week_dt + timedelta(days=7)),
+    }
+    window_df = df[df["folder_date"].isin(valid_weeks)].copy()
+    if window_df.empty:
+        return df
+
+    liked_types = sorted(
+        set(
+            df.loc[df["is_liked"] == True, "product_name_tr"]
+            .dropna()
+            .astype(str)
+            .tolist()
+        )
+    )
+
+    items_payload = []
+    for idx, row in window_df.iterrows():
+        items_payload.append(
+            {
+                "row_index": int(idx),
+                "market": row["market"],
+                "folder_date": row["folder_date"],
+                "product_name_tr": row["product_name_tr"],
+                "category": row["category"],
+                "deal_price": row["deal_price"],
+                "unit_size": row["unit_size"],
+                "price_per_kg_or_l": row["price_per_kg_or_l"],
+            }
+        )
+
+    prompt = f"""
+    You are a smart grocery deal analyst for a household shopping in the NL/DE border area (Lidl/Aldi/AH).
+    Score EVERY item in the list below from 1 to 10 (10 = amazing must-buy deal, 1 = skip/bad value).
+
+    User Preferences:
+    {SCORING_PREFERENCES}
+
+    User's Liked Product Types (ignore brand, watch for price drops on similar types):
+    {liked_types}
+
+    Items across the 4-week window (some weeks may be absent, compare what is present):
+    {json.dumps(items_payload, ensure_ascii=False)}
+
+    Return a score and a very concise Turkish reason (max 6-8 words) for every row_index.
+    """
+    resp = client.models.generate_content(
+        model=MODEL_NAME,
+        contents=[prompt],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=ScoreBatch,
+            temperature=0.2,
+        ),
+    )
+    result = ScoreBatch.model_validate_json(resp.text)
+    updated_df = df.copy()
+    for sc in result.scores:
+        if sc.row_index in updated_df.index:
+            updated_df.at[sc.row_index, "priority_score"] = sc.priority_score
+            updated_df.at[sc.row_index, "score_reason_tr"] = sc.score_reason_tr
+    return updated_df
+
+# ---------------------------------------------------------------------------
+# SESSION STATE
+# ---------------------------------------------------------------------------
+if "active_week_dt" not in st.session_state:
+    st.session_state.active_week_dt = get_monday_of_week(datetime.now())
+if "view_liked" not in st.session_state:
+    st.session_state.view_liked = False
+if "needs_scoring" not in st.session_state:
+    st.session_state.needs_scoring = False
+if "df" not in st.session_state:
+    st.session_state.df = load_deals_df()
+    # Enable scoring button if there are unscored rows in sheet
+    if not st.session_state.df.empty and st.session_state.df["priority_score"].isna().any():
+        st.session_state.needs_scoring = True
+
+df = st.session_state.df
+
+# ---------------------------------------------------------------------------
+# DIALOGS (UPLOAD & SCORE CONFIRMATION)
+# ---------------------------------------------------------------------------
+@st.dialog("Broşür Yükle (PDF)")
+def upload_dialog():
+    uploaded_file = st.file_uploader("Haftalık PDF broşürünü seçin", type=["pdf"])
+    if uploaded_file is not None and st.button(
+        "İşle ve Kaydet", type="primary", use_container_width=True
+    ):
+        pdf_bytes = uploaded_file.read()
+        known_markets = (
+            sorted(df["market"].dropna().unique().tolist()) if not df.empty else []
+        )
+
+        with st.spinner("Market ve hafta kontrol ediliyor..."):
+            meta = detect_folder_meta(pdf_bytes, known_markets)
+
+        # Duplicate check BEFORE running full extraction
+        if not df.empty:
+            dup = df[
+                (df["market"].str.lower() == meta.market.lower())
+                & (df["folder_date"] == meta.folder_date)
+            ]
+            if not dup.empty:
+                st.warning(
+                    f"**{meta.market}** için **{meta.folder_date}** haftasının broşürü zaten yüklü!"
+                )
+                return
+
+        st.info(
+            f"Tespit edilen: **{meta.market}** | Hafta: **{meta.folder_date}**"
+        )
+        pbar = st.progress(0, text="Ürünler okunuyor...")
+        new_deals = extract_deals_from_pdf(pdf_bytes, pbar)
+
+        if not new_deals:
+            st.error("Broşürden ürün çıkarılamadı.")
+            return
+
+        new_rows = []
+        for d in new_deals:
+            new_rows.append(
+                {
+                    "market": meta.market,
+                    "folder_date": meta.folder_date,
+                    "product_name_tr": d["product_name_tr"],
+                    "original_name": d["original_name"],
+                    "category": d["category"],
+                    "deal_price": d["deal_price"],
+                    "unit_size": d["unit_size"],
+                    "price_per_kg_or_l": d["price_per_kg_or_l"],
+                    "priority_score": None,
+                    "score_reason_tr": "",
+                    "is_liked": False,
+                }
+            )
+
+        combined = pd.concat([df, pd.DataFrame(new_rows)], ignore_index=True)
+        save_deals_df(combined)
+        st.session_state.df = load_deals_df()
+        st.session_state.needs_scoring = True
+
+        parsed_dt = parse_dmy(meta.folder_date)
+        if parsed_dt:
+            st.session_state.active_week_dt = parsed_dt
+        st.success(
+            f"{len(new_rows)} ürün kaydedildi! Puanlamak için ✨ butonuna basın."
+        )
+        st.rerun()
+
+@st.dialog("Puanlamayı Başlat")
+def score_confirm_dialog():
+    st.write(
+        "Son 2 hafta, bu hafta ve gelecek haftadaki tüm market fiyatları karşılaştırılarak ürünler **1–10** arası puanlanacak."
+    )
+    st.write("Devam etmek istiyor musunuz?")
+    c1, c2 = st.columns(2)
+    with c1:
+        if st.button("İptal", use_container_width=True):
+            st.rerun()
+    with c2:
+        if st.button("Evet, Puanla", type="primary", use_container_width=True):
+            with st.spinner("Gemini tüm fiyatları karşılaştırıyor..."):
+                scored_df = run_scoring(
+                    st.session_state.df, st.session_state.active_week_dt
+                )
+                save_deals_df(scored_df)
+                st.session_state.df = load_deals_df()
+                st.session_state.needs_scoring = False
+            st.rerun()
+
+# ---------------------------------------------------------------------------
+# TOP BAR: MARKET SELECTOR (LEFT) | WEEK ARROWS + DOT (RIGHT)
+# ---------------------------------------------------------------------------
+known_markets = (
+    sorted(df["market"].dropna().unique().tolist()) if not df.empty else []
+)
+active_week_str = format_dmy(st.session_state.active_week_dt)
+
+top_left, top_right = st.columns([1.2, 1.5], vertical_alignment="center")
+with top_left:
+    selected_market = st.selectbox(
+        "Market",
+        options=known_markets if known_markets else ["Henüz market yok"],
+        label_visibility="collapsed",
+        disabled=st.session_state.view_liked or not known_markets,
+    )
+
+with top_right:
+    has_folder_this_week = False
+    if not df.empty and selected_market in known_markets:
+        has_folder_this_week = not df[
+            (df["market"] == selected_market)
+            & (df["folder_date"] == active_week_str)
+        ].empty
+    dot_color = "#2ecc71" if has_folder_this_week else "#e74c3c"
+
+    a1, a2, a3 = st.columns([0.5, 2.0, 0.5], vertical_alignment="center")
+    with a1:
+        if st.button("◀", key="prev_week", use_container_width=True):
+            st.session_state.active_week_dt -= timedelta(days=7)
+            st.rerun()
+    with a2:
+        st.markdown(
+            f"<div style='text-align:center; font-weight:600; font-size:0.88rem;'>"
+            f"{active_week_str}<span class='status-dot' style='background:{dot_color};'></span>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+    with a3:
+        if st.button("▶", key="next_week", use_container_width=True):
+            st.session_state.active_week_dt += timedelta(days=7)
+            st.rerun()
+
+# ---------------------------------------------------------------------------
+# MAIN CONTENT: LIKED VIEW vs. MARKET DEALS VIEW
+# ---------------------------------------------------------------------------
+def toggle_like(row_idx: int):
+    curr = bool(st.session_state.df.at[row_idx, "is_liked"])
+    st.session_state.df.at[row_idx, "is_liked"] = not curr
+    save_deals_df(st.session_state.df)
+
+def render_deal_rows(view_df: pd.DataFrame):
+    if view_df.empty:
+        st.info("Bu seçimde ürün bulunamadı.")
+        return
+
+    for idx, row in view_df.iterrows():
+        c_card, c_heart = st.columns([6, 1], vertical_alignment="center")
+        score = row["priority_score"]
+        score_txt = f"{int(score)}/10" if pd.notna(score) else "—"
+        price_txt = (
+            f"€{float(row['deal_price']):.2f}" if pd.notna(row["deal_price"]) else ""
+        )
+        unit_txt = f" • {row['unit_size']}" if row["unit_size"] else ""
+        pkg_txt = f" ({row['price_per_kg_or_l']})" if row["price_per_kg_or_l"] else ""
+
+        with c_card:
+            label = f"**{score_txt}** | {row['product_name_tr']} — **{price_txt}**{unit_txt}"
+            with st.expander(label, expanded=False):
+                st.caption(
+                    f"{row['original_name']} — {row['market']} ({row['folder_date']})"
+                )
+                if pkg_txt:
+                    st.write(f"Birim Fiyat:{pkg_txt}")
+                if row["score_reason_tr"]:
+                    st.success(row["score_reason_tr"])
+                else:
+                    st.caption("Henüz puanlanmadı.")
+        with c_heart:
+            heart_icon = "❤️" if row["is_liked"] else "🤍"
+            if st.button(heart_icon, key=f"like_{idx}", use_container_width=True):
+                toggle_like(idx)
+                st.rerun()
+
+if st.session_state.view_liked:
+    st.subheader("❤️ Beğenilen Ürünler")
+    liked_df = df[df["is_liked"] == True].copy()
+    render_deal_rows(liked_df)
+else:
+    if not known_markets:
+        st.info(
+            "Henüz broşür yüklenmedi. Sağ alttaki **📤** butonuyla ilk PDF'yi yükleyin."
+        )
+    else:
+        market_df = df[df["market"] == selected_market].copy()
+        if market_df.empty:
+            st.info(f"{selected_market} için veri yok.")
+        else:
+            # Use selected week if present, otherwise fall back to latest uploaded folder for that market
+            week_match = market_df[market_df["folder_date"] == active_week_str]
+            if not week_match.empty:
+                active_df = week_match.copy()
+            else:
+                market_df["_dt"] = market_df["folder_date"].apply(parse_dmy)
+                latest_date = market_df.sort_values("_dt", ascending=False)[
+                    "folder_date"
+                ].iloc[0]
+                active_df = market_df[market_df["folder_date"] == latest_date].copy()
+                st.caption(
+                    f"ℹ️ Bu hafta için broşür yok; en son yüklenen **{latest_date}** broşürü gösteriliyor."
+                )
+
+            selected_cat = st.pills(
+                "Kategori", CATEGORIES, default="Tümü", label_visibility="collapsed"
+            )
+            if selected_cat and selected_cat != "Tümü":
+                active_df = active_df[active_df["category"] == selected_cat]
+
+            # Sort by priority_score descending (unscored at bottom)
+            active_df = active_df.sort_values(
+                by=["priority_score", "deal_price"],
+                ascending=[False, True],
+                na_position="last",
+            )
+            render_deal_rows(active_df)
+
+# ---------------------------------------------------------------------------
+# FLOATING BOTTOM-RIGHT ACTION BAR (UPLOAD | SCORE | LIKED)
+# ---------------------------------------------------------------------------
+bar_c1, bar_c2, bar_c3 = st.columns([1, 1, 1])
+with bar_c1:
+    st.markdown('<span id="floating-bar-marker"></span>', unsafe_allow_html=True)
+    if st.button("📤", help="Broşür Yükle", key="btn_upload"):
+        upload_dialog()
+with bar_c2:
+    if st.button(
+        "✨",
+        help="Fiyatları Puanla",
+        key="btn_score",
+        disabled=not st.session_state.needs_scoring,
+    ):
+        score_confirm_dialog()
+with bar_c3:
+    like_btn_icon = "↩️" if st.session_state.view_liked else "❤️"
+    like_btn_help = (
+        "Ana Ekrana Dön" if st.session_state.view_liked else "Beğenilen Ürünler"
+    )
+    if st.button(like_btn_icon, help=like_btn_help, key="btn_liked"):
+        st.session_state.view_liked = not st.session_state.view_liked
+        st.rerun()
