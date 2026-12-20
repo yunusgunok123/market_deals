@@ -61,7 +61,7 @@ SCORING_PREFERENCES = """
 """
 
 # ---------------------------------------------------------------------------
-# MOBILE-FIRST CUSTOM CSS (FIXED ALIGNMENT & SAFE BOTTOM OFFSET)
+# MOBILE-FIRST CUSTOM CSS (FIXED LEFT SELECTOR, NO OVERFLOW, PERFECT ALIGN)
 # ---------------------------------------------------------------------------
 st.markdown(
     """
@@ -83,15 +83,9 @@ st.markdown(
         pointer-events: none !important;
     }
 
-    /* 2. Marker span'ların oluşturduğu boş Streamlit kapsayıcılarını tamamen sıfırla */
-    div[data-testid="stElementContainer"]:has(#top-bar-marker),
-    div[data-testid="stElementContainer"]:has(#date-row-marker),
-    div[data-testid="stElementContainer"]:has(#deal-row-marker),
-    div[data-testid="stElementContainer"]:has(#floating-bar-marker),
-    div.element-container:has(#top-bar-marker),
-    div.element-container:has(#date-row-marker),
-    div.element-container:has(#deal-row-marker),
-    div.element-container:has(#floating-bar-marker) {
+    /* 2. Marker span'ların oluşturduğu boş Streamlit kapsayıcılarını sıfırla */
+    div[data-testid="stElementContainer"]:has(> div > div > span.layout-marker),
+    div.element-container:has(span.layout-marker) {
         display: none !important;
         margin: 0 !important;
         padding: 0 !important;
@@ -103,23 +97,14 @@ st.markdown(
     .block-container {
         padding-top: 0.75rem !important;
         padding-bottom: 130px !important;
-        padding-left: 0.6rem !important;
-        padding-right: 0.6rem !important;
+        padding-left: 0.75rem !important;
+        padding-right: 0.75rem !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
     }
 
-    /* Tüm satır içi dikey blokların gereksiz gap/margin'ini temizle */
-    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) div[data-testid="stVerticalBlock"],
-    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stVerticalBlock"],
-    div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) div[data-testid="stVerticalBlock"],
-    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) div[data-testid="stVerticalBlock"] {
-        gap: 0 !important;
-        margin: 0 !important;
-        padding: 0 !important;
-        justify-content: center !important;
-    }
-
-    /* 4. ÜST BAR: Market seçici (SOL) + Tarih alanı (SAĞ) - masaüstünde de mobilde de sabit */
-    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) {
+    /* 4. ÜST BAR: #top-bar-marker sadece üst satırı hedefler (stSelectbox içeren satır) */
+    div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) {
         display: flex !important;
         flex-direction: row !important;
         flex-wrap: nowrap !important;
@@ -127,37 +112,51 @@ st.markdown(
         justify-content: space-between !important;
         gap: 8px !important;
         width: 100% !important;
-        margin-bottom: 0.5rem !important;
+        max-width: 100% !important;
+        margin: 0 0 0.5rem 0 !important;
+        padding: 0 !important;
+        box-sizing: border-box !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div[data-testid="column"],
-    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div[data-testid="stColumn"] {
+    /* Sol sütun (Market Selectbox) - HER ZAMAN SOLDA ve taşma engelli */
+    div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) > div:first-child {
+        flex: 1 1 0% !important;
         min-width: 0 !important;
+        max-width: 240px !important;
         padding: 0 !important;
         margin: 0 !important;
         display: flex !important;
         align-items: center !important;
-    }
-    /* Market seçici kesinlikle SOLDA */
-    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div:nth-of-type(1) {
-        order: 1 !important;
-        flex: 1 1 42% !important;
-        max-width: 260px !important;
         justify-content: flex-start !important;
+        overflow: hidden !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div:nth-of-type(1) div[data-testid="stSelectbox"] {
+    div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) div[data-testid="stSelectbox"],
+    div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) div[data-testid="stSelectbox"] > div {
         width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
         margin: 0 !important;
+        padding: 0 !important;
+        box-sizing: border-box !important;
     }
-    /* Tarih alanı kesinlikle SAĞDA */
-    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div:nth-of-type(2) {
-        order: 2 !important;
+    div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) div[data-baseweb="select"] {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+    }
+    /* Sağ sütun (Tarih Kontrolleri) - HER ZAMAN SAĞDA */
+    div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) > div:last-child {
         flex: 0 0 auto !important;
-        margin-left: auto !important;
+        min-width: 0 !important;
+        width: auto !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        display: flex !important;
+        align-items: center !important;
         justify-content: flex-end !important;
     }
 
-    /* Tarih satırı (◀ | tarih ● | ▶) - tüm elemanlar aynı yükseklik ve dikey merkezde */
-    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) {
+    /* 5. TARİH SATIRI (◀ | tarih ● | ▶) - stSelectbox içermeyen ama #date-row-marker içeren iç blok */
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(div[data-testid="stSelectbox"])) {
         display: flex !important;
         flex-direction: row !important;
         flex-wrap: nowrap !important;
@@ -166,46 +165,47 @@ st.markdown(
         gap: 4px !important;
         width: auto !important;
         margin: 0 !important;
-        height: 36px !important;
+        padding: 0 !important;
+        height: 38px !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div[data-testid="column"],
-    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div[data-testid="stColumn"] {
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(div[data-testid="stSelectbox"])) > div {
         width: auto !important;
         min-width: 0 !important;
         flex: 0 0 auto !important;
         padding: 0 !important;
         margin: 0 !important;
-        height: 36px !important;
+        height: 38px !important;
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div.stButton,
-    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stButton"],
-    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stElementContainer"],
-    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stMarkdown"],
-    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stMarkdownContainer"] {
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(div[data-testid="stSelectbox"])) div[data-testid="stVerticalBlock"],
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(div[data-testid="stSelectbox"])) div[data-testid="stElementContainer"],
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(div[data-testid="stSelectbox"])) div[data-testid="stMarkdown"],
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(div[data-testid="stSelectbox"])) div[data-testid="stMarkdownContainer"],
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(div[data-testid="stSelectbox"])) div[data-testid="stButton"] {
+        gap: 0 !important;
         margin: 0 !important;
         padding: 0 !important;
-        height: 36px !important;
+        height: 38px !important;
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) button {
-        width: 34px !important;
-        height: 36px !important;
-        min-height: 36px !important;
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(div[data-testid="stSelectbox"])) button {
+        width: 32px !important;
+        height: 38px !important;
+        min-height: 38px !important;
         padding: 0 !important;
         margin: 0 !important;
-        font-size: 0.9rem !important;
+        font-size: 0.85rem !important;
         line-height: 1 !important;
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
     }
 
-    /* 5. ÜRÜN KARTI + KALP: Kalp hep sağda, kartla aynı satırda */
+    /* 6. ÜRÜN KARTI + KALP */
     div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) {
         display: flex !important;
         flex-direction: row !important;
@@ -226,7 +226,6 @@ st.markdown(
         align-items: center !important;
         justify-content: center !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:last-child div.stButton,
     div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:last-child div[data-testid="stButton"] {
         margin: 0 !important;
     }
@@ -242,7 +241,7 @@ st.markdown(
         justify-content: center !important;
     }
 
-    /* 6. SAĞ ALT YÜZEN BAR: Streamlit alt barının ÜSTÜNDE, 3 buton birebir aynı hizada */
+    /* 7. SAĞ ALT YÜZEN BAR */
     div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) {
         position: fixed !important;
         bottom: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
@@ -263,8 +262,7 @@ st.markdown(
         box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45) !important;
         gap: 6px !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) > div[data-testid="column"],
-    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) > div[data-testid="stColumn"] {
+    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) > div {
         width: 44px !important;
         min-width: 44px !important;
         height: 44px !important;
@@ -275,8 +273,9 @@ st.markdown(
         align-items: center !important;
         justify-content: center !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) div.stButton,
+    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) div[data-testid="stVerticalBlock"],
     div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) div[data-testid="stButton"] {
+        gap: 0 !important;
         margin: 0 !important;
         padding: 0 !important;
         width: 44px !important;
@@ -301,22 +300,22 @@ st.markdown(
 
     .status-dot {
         display: inline-block;
-        width: 10px;
-        height: 10px;
+        width: 9px;
+        height: 9px;
         border-radius: 50%;
-        margin-left: 5px;
+        margin-left: 4px;
         flex-shrink: 0;
     }
     .date-text {
         font-weight: 600;
-        font-size: 0.84rem;
+        font-size: 0.80rem;
         white-space: nowrap;
-        height: 36px;
+        height: 38px;
         line-height: 1;
         display: flex;
         align-items: center;
         justify-content: center;
-        padding: 0 4px;
+        padding: 0 3px;
         margin: 0;
     }
     </style>
@@ -677,9 +676,8 @@ known_markets = (
 )
 active_week_str = format_dmy(st.session_state.active_week_dt)
 
-top_left, top_right = st.columns([1.1, 1.4], vertical_alignment="center")
+top_left, top_right = st.columns([1.0, 1.3], vertical_alignment="center")
 with top_left:
-    st.markdown('<span id="top-bar-marker"></span>', unsafe_allow_html=True)
     selected_market = st.selectbox(
         "Market",
         options=known_markets if known_markets else ["Henüz yok"],
@@ -698,7 +696,7 @@ with top_right:
 
     a1, a2, a3 = st.columns([1, 3, 1], vertical_alignment="center")
     with a1:
-        st.markdown('<span id="date-row-marker"></span>', unsafe_allow_html=True)
+        st.markdown('<span id="date-row-marker" class="layout-marker"></span>', unsafe_allow_html=True)
         if st.button("◀", key="prev_week"):
             st.session_state.active_week_dt -= timedelta(days=7)
             st.rerun()
@@ -737,7 +735,7 @@ def render_deal_rows(view_df: pd.DataFrame):
         pkg_txt = f" ({row['price_per_kg_or_l']})" if row["price_per_kg_or_l"] else ""
 
         with c_card:
-            st.markdown('<span id="deal-row-marker"></span>', unsafe_allow_html=True)
+            st.markdown('<span id="deal-row-marker" class="layout-marker"></span>', unsafe_allow_html=True)
             label = f"**{score_txt}** | {row['product_name_tr']} — **{price_txt}**{unit_txt}"
             with st.expander(label, expanded=False):
                 st.caption(
@@ -800,7 +798,7 @@ else:
 # ---------------------------------------------------------------------------
 bar_c1, bar_c2, bar_c3 = st.columns([1, 1, 1], vertical_alignment="center")
 with bar_c1:
-    st.markdown('<span id="floating-bar-marker"></span>', unsafe_allow_html=True)
+    st.markdown('<span id="floating-bar-marker" class="layout-marker"></span>', unsafe_allow_html=True)
     if st.button("📤", help="Broşür Yükle", key="btn_upload"):
         upload_dialog()
 with bar_c2:
