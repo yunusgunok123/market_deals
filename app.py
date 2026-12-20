@@ -61,54 +61,89 @@ SCORING_PREFERENCES = """
 """
 
 # ---------------------------------------------------------------------------
-# MOBILE-FIRST CUSTOM CSS
+# MOBILE-FIRST CUSTOM CSS (FIXED ALIGNMENT & SAFE BOTTOM OFFSET)
 # ---------------------------------------------------------------------------
 st.markdown(
     """
     <style>
-    /* 1. Streamlit'in kendi üst barını ve menüsünü gizle */
+    /* 1. Streamlit'in kendi üst/alt barlarını ve rozetlerini gizle */
     header[data-testid="stHeader"],
     div[data-testid="stToolbar"],
     div[data-testid="stDecoration"],
+    div[data-testid="stStatusWidget"],
+    div[data-testid="manage-app-button"],
+    div[data-testid="stBottom"],
+    .stDeployButton,
+    [class*="viewerBadge"],
     #MainMenu,
     footer {
         display: none !important;
         visibility: hidden !important;
         height: 0 !important;
+        pointer-events: none !important;
     }
 
-    /* 2. Sayfa kenar boşluklarını mobil için optimize et */
+    /* 2. Marker span'ların oluşturduğu boş Streamlit kapsayıcılarını tamamen sıfırla */
+    div[data-testid="stElementContainer"]:has(#top-bar-marker),
+    div[data-testid="stElementContainer"]:has(#date-row-marker),
+    div[data-testid="stElementContainer"]:has(#deal-row-marker),
+    div[data-testid="stElementContainer"]:has(#floating-bar-marker),
+    div.element-container:has(#top-bar-marker),
+    div.element-container:has(#date-row-marker),
+    div.element-container:has(#deal-row-marker),
+    div.element-container:has(#floating-bar-marker) {
+        display: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        height: 0 !important;
+        min-height: 0 !important;
+    }
+
+    /* 3. Sayfa kenar boşlukları (alt kısım yüzen butonlara yer açar) */
     .block-container {
         padding-top: 0.75rem !important;
-        padding-bottom: 5.5rem !important;
+        padding-bottom: 130px !important;
         padding-left: 0.6rem !important;
         padding-right: 0.6rem !important;
     }
 
-    /* 3. ÜST BAR: Telefonda asla alt satıra geçmeyen tek satır yapı */
+    /* Tüm satır içi dikey blokların gereksiz gap/margin'ini temizle */
+    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) div[data-testid="stVerticalBlock"],
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stVerticalBlock"],
+    div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) div[data-testid="stVerticalBlock"],
+    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) div[data-testid="stVerticalBlock"] {
+        gap: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        justify-content: center !important;
+        align-items: center !important;
+    }
+
+    /* 4. ÜST BAR: Market seçici (sol) + Tarih alanı (sağ) - tek satır, tam ortalı */
     div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) {
         display: flex !important;
         flex-direction: row !important;
         flex-wrap: nowrap !important;
         align-items: center !important;
-        gap: 6px !important;
+        gap: 8px !important;
         width: 100% !important;
-        margin-bottom: 0.4rem !important;
+        margin-bottom: 0.5rem !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div[data-testid="column"],
     div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div[data-testid="stColumn"] {
         min-width: 0 !important;
         padding: 0 !important;
+        display: flex !important;
+        align-items: center !important;
     }
-    /* Market seçici (sol) */
     div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div:first-child {
-        flex: 1 1 42% !important;
+        flex: 1 1 40% !important;
     }
-    /* Tarih alanı (sağ) */
     div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div:last-child {
-        flex: 1 1 58% !important;
+        flex: 1 1 60% !important;
     }
-    /* Tarih oklarını ve yazıyı tek satırda tut */
+
+    /* Tarih satırı (◀ | tarih ● | ▶) - tüm elemanlar aynı yükseklik ve tam ortalı */
     div[data-testid="stHorizontalBlock"]:has(#date-row-marker) {
         display: flex !important;
         flex-direction: row !important;
@@ -117,84 +152,133 @@ st.markdown(
         justify-content: flex-end !important;
         gap: 4px !important;
         width: 100% !important;
+        margin: 0 !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div[data-testid="column"],
     div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div[data-testid="stColumn"] {
         width: auto !important;
         min-width: 0 !important;
         flex: 0 0 auto !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div.stButton,
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stButton"] {
+        margin: 0 !important;
+        padding: 0 !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#date-row-marker) button {
-        padding: 0.25rem 0.5rem !important;
+        width: 34px !important;
+        height: 36px !important;
         min-height: 36px !important;
+        padding: 0 !important;
+        margin: 0 !important;
         font-size: 0.9rem !important;
         line-height: 1 !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) .stMarkdown {
+        margin: 0 !important;
+        padding: 0 !important;
     }
 
-    /* 4. ÜRÜN KARTI + KALP: Telefonda kalp hep sağda tek satırda kalsın */
+    /* 5. ÜRÜN KARTI + KALP: Kalp hep sağda, kartla aynı satırda */
     div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) {
         display: flex !important;
         flex-direction: row !important;
         flex-wrap: nowrap !important;
         align-items: center !important;
         gap: 6px !important;
-        margin-bottom: 0.2rem !important;
+        margin-bottom: 0.25rem !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:first-child {
         flex: 1 1 auto !important;
         min-width: 0 !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:last-child {
-        flex: 0 0 44px !important;
-        min-width: 44px !important;
-        width: 44px !important;
+        flex: 0 0 42px !important;
+        min-width: 42px !important;
+        width: 42px !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:last-child div.stButton,
+    div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:last-child div[data-testid="stButton"] {
+        margin: 0 !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:last-child button {
-        padding: 0.25rem !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        height: 40px !important;
         min-height: 40px !important;
         width: 42px !important;
+        line-height: 1 !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
     }
 
-    /* 5. SAĞ ALT YÜZEN BAR: Tek satır, yan yana 3 yuvarlak buton */
+    /* 6. SAĞ ALT YÜZEN BAR: Streamlit alt barının ÜSTÜNDE, 3 buton birebir aynı hizada */
     div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) {
         position: fixed !important;
-        bottom: 16px !important;
+        bottom: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
         right: 14px !important;
-        z-index: 9999 !important;
+        z-index: 999999 !important;
         display: flex !important;
         flex-direction: row !important;
         flex-wrap: nowrap !important;
         align-items: center !important;
         justify-content: center !important;
         width: auto !important;
-        background: rgba(25, 25, 30, 0.92) !important;
+        height: 58px !important;
+        background: rgba(25, 25, 30, 0.94) !important;
         backdrop-filter: blur(8px);
-        padding: 6px 8px !important;
+        padding: 0 8px !important;
+        margin: 0 !important;
         border-radius: 999px !important;
-        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4) !important;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45) !important;
         gap: 6px !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) > div[data-testid="column"],
     div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) > div[data-testid="stColumn"] {
-        width: auto !important;
-        min-width: 0 !important;
-        flex: 0 0 auto !important;
-    }
-    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) button {
-        border-radius: 999px !important;
-        padding: 0 !important;
         width: 44px !important;
+        min-width: 44px !important;
         height: 44px !important;
-        min-height: 44px !important;
-        font-size: 1.2rem !important;
+        flex: 0 0 44px !important;
+        padding: 0 !important;
+        margin: 0 !important;
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
     }
-
-    /* Görünmez marker span'ların yer kaplamasını önle */
-    #top-bar-marker, #date-row-marker, #deal-row-marker, #floating-bar-marker {
-        display: none;
+    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) div.stButton,
+    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) div[data-testid="stButton"] {
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 44px !important;
+        height: 44px !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) button {
+        border-radius: 999px !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        width: 44px !important;
+        height: 44px !important;
+        min-height: 44px !important;
+        line-height: 1 !important;
+        font-size: 1.2rem !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
     }
 
     .status-dot {
@@ -203,13 +287,19 @@ st.markdown(
         height: 10px;
         border-radius: 50%;
         margin-left: 5px;
-        vertical-align: middle;
+        flex-shrink: 0;
     }
     .date-text {
         font-weight: 600;
         font-size: 0.84rem;
         white-space: nowrap;
+        height: 36px;
+        line-height: 36px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
         padding: 0 2px;
+        margin: 0;
     }
     </style>
     """,
@@ -690,7 +780,7 @@ else:
 # ---------------------------------------------------------------------------
 # FLOATING BOTTOM-RIGHT ACTION BAR (UPLOAD | SCORE | LIKED) - ALWAYS 1 ROW
 # ---------------------------------------------------------------------------
-bar_c1, bar_c2, bar_c3 = st.columns([1, 1, 1])
+bar_c1, bar_c2, bar_c3 = st.columns([1, 1, 1], vertical_alignment="center")
 with bar_c1:
     st.markdown('<span id="floating-bar-marker"></span>', unsafe_allow_html=True)
     if st.button("📤", help="Broşür Yükle", key="btn_upload"):
