@@ -20,7 +20,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-MODEL_NAME = "gemini-3.1-flash-lite"  # Gerekirse "gemini-2.5-flash" yapabilirsiniz
+MODEL_NAME = "gemini-3.1-flash-lite"  # Change to "gemini-2.5-flash" if needed
 IMAGE_TARGET_WIDTH = 1300
 JPEG_QUALITY = 75
 BATCH_SIZE = 3
@@ -49,7 +49,7 @@ SHEET_COLUMNS = [
     "is_liked",
 ]
 
-# Tercihlerinizi istediğiniz zaman buradan güncelleyebilirsiniz
+# Edit your personal preferences here in code whenever you want
 SCORING_PREFERENCES = """
 - We generally buy a lot of meat (et/tavuk/balık), fruits, and vegetables.
 - Price per kilo/liter matters most, adjusted by product type (e.g. a €0.20/kg difference matters for potatoes, NOT for meat).
@@ -61,12 +61,12 @@ SCORING_PREFERENCES = """
 """
 
 # ---------------------------------------------------------------------------
-# MOBILE-FIRST CUSTOM CSS (FIXED LEFT SELECTOR, NO OVERFLOW, PERFECT ALIGN)
+# MOBILE-FIRST CUSTOM CSS
 # ---------------------------------------------------------------------------
 st.markdown(
     """
     <style>
-    /* 1. Streamlit'in kendi üst/alt barlarını ve rozetlerini gizle */
+    /* 1. Hide Streamlit chrome */
     header[data-testid="stHeader"],
     div[data-testid="stToolbar"],
     div[data-testid="stDecoration"],
@@ -83,7 +83,7 @@ st.markdown(
         pointer-events: none !important;
     }
 
-    /* 2. Marker span'ların oluşturduğu boş Streamlit kapsayıcılarını sıfırla */
+    /* 2. Collapse marker containers */
     div[data-testid="stElementContainer"]:has(> div > div > span.layout-marker),
     div.element-container:has(span.layout-marker) {
         display: none !important;
@@ -93,7 +93,7 @@ st.markdown(
         min-height: 0 !important;
     }
 
-    /* 3. Sayfa kenar boşlukları */
+    /* 3. Page padding */
     .block-container {
         padding-top: 0.75rem !important;
         padding-bottom: 130px !important;
@@ -103,7 +103,7 @@ st.markdown(
         box-sizing: border-box !important;
     }
 
-    /* 4. ÜST BAR: #top-bar-marker sadece üst satırı hedefler (stSelectbox içeren satır) */
+    /* 4. Top bar: Market selector (LEFT) | Date arrows (RIGHT) */
     div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) {
         display: flex !important;
         flex-direction: row !important;
@@ -117,7 +117,6 @@ st.markdown(
         padding: 0 !important;
         box-sizing: border-box !important;
     }
-    /* Sol sütun (Market Selectbox) - HER ZAMAN SOLDA ve taşma engelli */
     div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) > div:first-child {
         flex: 1 1 0% !important;
         min-width: 0 !important;
@@ -130,7 +129,8 @@ st.markdown(
         overflow: hidden !important;
     }
     div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) div[data-testid="stSelectbox"],
-    div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) div[data-testid="stSelectbox"] > div {
+    div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) div[data-testid="stSelectbox"] > div,
+    div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) div[data-baseweb="select"] {
         width: 100% !important;
         max-width: 100% !important;
         min-width: 0 !important;
@@ -138,12 +138,6 @@ st.markdown(
         padding: 0 !important;
         box-sizing: border-box !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) div[data-baseweb="select"] {
-        width: 100% !important;
-        max-width: 100% !important;
-        min-width: 0 !important;
-    }
-    /* Sağ sütun (Tarih Kontrolleri) - HER ZAMAN SAĞDA */
     div[data-testid="stHorizontalBlock"]:has(div[data-testid="stSelectbox"]) > div:last-child {
         flex: 0 0 auto !important;
         min-width: 0 !important;
@@ -155,7 +149,7 @@ st.markdown(
         justify-content: flex-end !important;
     }
 
-    /* 5. TARİH SATIRI (◀ | tarih ● | ▶) - stSelectbox içermeyen ama #date-row-marker içeren iç blok */
+    /* 5. Date row (◀ | date ● | ▶) */
     div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(div[data-testid="stSelectbox"])) {
         display: flex !important;
         flex-direction: row !important;
@@ -205,13 +199,14 @@ st.markdown(
         justify-content: center !important;
     }
 
-    /* 6. ÜRÜN KARTI + KALP */
+    /* 6. Deal row + Like heart button (works identically on mobile & desktop) */
     div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) {
         display: flex !important;
         flex-direction: row !important;
         flex-wrap: nowrap !important;
         align-items: center !important;
-        gap: 6px !important;
+        gap: 8px !important;
+        width: 100% !important;
         margin-bottom: 0.25rem !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:first-child {
@@ -219,29 +214,32 @@ st.markdown(
         min-width: 0 !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:last-child {
-        flex: 0 0 42px !important;
-        min-width: 42px !important;
-        width: 42px !important;
+        flex: 0 0 46px !important;
+        min-width: 46px !important;
+        width: 46px !important;
+        overflow: visible !important;
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:last-child div[data-testid="stButton"] {
         margin: 0 !important;
+        width: 44px !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:last-child button {
         padding: 0 !important;
         margin: 0 !important;
         height: 40px !important;
         min-height: 40px !important;
-        width: 42px !important;
+        width: 44px !important;
         line-height: 1 !important;
+        font-size: 1.15rem !important;
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
     }
 
-    /* 7. SAĞ ALT YÜZEN BAR */
+    /* 7. Floating bottom-right action bar */
     div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) {
         position: fixed !important;
         bottom: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
@@ -342,7 +340,7 @@ class ExtractedDeal(BaseModel):
     category: str = Field(
         description="Must be one of: Et ve Balık, Meyve ve Sebze, Süt Ürünleri ve Peynir, Atıştırmalık ve İçecek, Diğer Gıda, Diğer"
     )
-    deal_price: float = Field(description="Final deal price in Euros")
+    deal_price: float = Field(description="Final deal price in Euros (must be > 0)")
     unit_size: str = Field(
         description="Weight, volume or count, e.g. '500g', '1L', '10lu'"
     )
@@ -391,11 +389,14 @@ def load_deals_df() -> pd.DataFrame:
     df["is_liked"] = df["is_liked"].astype(str).str.lower().isin(["true", "1", "yes"])
     df["market"] = df["market"].astype(str).str.strip()
     df["folder_date"] = df["folder_date"].astype(str).str.strip()
+    # Explicitly drop free (€0.00) or invalid-price rows
+    df = df[df["deal_price"].notna() & (df["deal_price"] > 0)].reset_index(drop=True)
     return df
 
 def save_deals_df(df: pd.DataFrame):
     conn = get_gsheets_conn()
     out = df[SHEET_COLUMNS].copy()
+    out = out[pd.to_numeric(out["deal_price"], errors="coerce").fillna(0) > 0]
     conn.update(worksheet="deals", data=out)
 
 def get_monday_of_week(d: datetime) -> datetime:
@@ -453,8 +454,10 @@ def extract_deals_from_pdf(pdf_bytes: bytes, progress_bar) -> List[dict]:
     all_deals: List[dict] = []
 
     extract_prompt = """
-    Extract ALL product deals/offers visible on these supermarket flyer pages.
+    Extract ALL paid product deals/offers visible on these supermarket flyer pages.
     Rules:
+    - SKIP any loyalty-point rewards, "Lidl punten", "gratis met punten", "sparen", or free (€0.00) items completely.
+    - Only extract products with an actual Euro price greater than 0.
     - Translate product_name_tr concisely into Turkish. Keep original_name in Dutch/German.
     - Category must be one of:
       * 'Et ve Balık' (meat, chicken, fish)
@@ -463,7 +466,7 @@ def extract_deals_from_pdf(pdf_bytes: bytes, progress_bar) -> List[dict]:
       * 'Atıştırmalık ve İçecek' (chocolate, snacks, cola, drinks)
       * 'Diğer Gıda' (bread, pasta, oil, sauces, frozen food, etc.)
       * 'Diğer' (clothes, tools, cleaning, non-food)
-    - deal_price is the final discounted price in Euros as a float.
+    - deal_price is the final discounted price in Euros as a float (> 0).
     - Calculate price_per_kg_or_l if weight/volume is shown and it's not already printed (e.g. '€8.99/kg').
     - Skip non-product banner ads or page numbers.
     """
@@ -487,7 +490,9 @@ def extract_deals_from_pdf(pdf_bytes: bytes, progress_bar) -> List[dict]:
         )
         batch = DealBatch.model_validate_json(resp.text)
         for d in batch.deals:
-            all_deals.append(d.model_dump())
+            # Hard filter: never accept free (<= 0) items
+            if d.deal_price is not None and d.deal_price > 0:
+                all_deals.append(d.model_dump())
         progress_bar.progress(
             end_idx / total_pages, text=f"Sayfa {end_idx}/{total_pages} işleniyor..."
         )
@@ -572,6 +577,8 @@ if "view_liked" not in st.session_state:
     st.session_state.view_liked = False
 if "needs_scoring" not in st.session_state:
     st.session_state.needs_scoring = False
+if "likes_dirty" not in st.session_state:
+    st.session_state.likes_dirty = False
 if "df" not in st.session_state:
     st.session_state.df = load_deals_df()
     if (
@@ -636,15 +643,21 @@ def upload_dialog():
                 }
             )
 
-        combined = pd.concat([df, pd.DataFrame(new_rows)], ignore_index=True)
+        new_df = pd.DataFrame(new_rows)
+        # Drop free items and deduplicate by original_name (keep first paid entry)
+        new_df = new_df[new_df["deal_price"] > 0]
+        new_df = new_df.drop_duplicates(subset=["market", "folder_date", "original_name"], keep="first")
+
+        combined = pd.concat([df, new_df], ignore_index=True)
         save_deals_df(combined)
         st.session_state.df = load_deals_df()
+        st.session_state.likes_dirty = False
         st.session_state.needs_scoring = True
 
         parsed_dt = parse_dmy(meta.folder_date)
         if parsed_dt:
             st.session_state.active_week_dt = parsed_dt
-        st.success(f"{len(new_rows)} ürün kaydedildi! Puanlamak için ✨ butonuna basın.")
+        st.success(f"{len(new_df)} ürün kaydedildi! Puanlamak için ✨ butonuna basın.")
         st.rerun()
 
 @st.dialog("Puanlamayı Başlat")
@@ -665,11 +678,12 @@ def score_confirm_dialog():
                 )
                 save_deals_df(scored_df)
                 st.session_state.df = load_deals_df()
+                st.session_state.likes_dirty = False
                 st.session_state.needs_scoring = False
             st.rerun()
 
 # ---------------------------------------------------------------------------
-# TOP BAR: MARKET SELECTOR (LEFT) | WEEK ARROWS + DOT (RIGHT) - ALWAYS 1 ROW
+# TOP BAR: MARKET SELECTOR (LEFT) | WEEK ARROWS + DOT (RIGHT)
 # ---------------------------------------------------------------------------
 known_markets = (
     sorted(df["market"].dropna().unique().tolist()) if not df.empty else []
@@ -715,9 +729,10 @@ with top_right:
 # MAIN CONTENT: LIKED VIEW vs. MARKET DEALS VIEW
 # ---------------------------------------------------------------------------
 def toggle_like(row_idx: int):
+    # Update locally right away (no Google Sheets lag / bounce-off)
     curr = bool(st.session_state.df.at[row_idx, "is_liked"])
     st.session_state.df.at[row_idx, "is_liked"] = not curr
-    save_deals_df(st.session_state.df)
+    st.session_state.likes_dirty = True
 
 def render_deal_rows(view_df: pd.DataFrame):
     if view_df.empty:
@@ -749,9 +764,12 @@ def render_deal_rows(view_df: pd.DataFrame):
                     st.caption("Henüz puanlanmadı.")
         with c_heart:
             heart_icon = "❤️" if row["is_liked"] else "🤍"
-            if st.button(heart_icon, key=f"like_{idx}"):
-                toggle_like(idx)
-                st.rerun()
+            st.button(
+                heart_icon,
+                key=f"like_{idx}",
+                on_click=toggle_like,
+                args=(idx,),
+            )
 
 if st.session_state.view_liked:
     st.subheader("❤️ Beğenilen Ürünler")
@@ -794,14 +812,28 @@ else:
             render_deal_rows(active_df)
 
 # ---------------------------------------------------------------------------
-# FLOATING BOTTOM-RIGHT ACTION BAR (UPLOAD | SCORE | LIKED) - ALWAYS 1 ROW
+# FLOATING BOTTOM-RIGHT ACTION BAR (SAVE LIKES | UPLOAD | SCORE | LIKED)
 # ---------------------------------------------------------------------------
-bar_c1, bar_c2, bar_c3 = st.columns([1, 1, 1], vertical_alignment="center")
-with bar_c1:
-    st.markdown('<span id="floating-bar-marker" class="layout-marker"></span>', unsafe_allow_html=True)
+cols = st.columns([1, 1, 1, 1], vertical_alignment="center") if st.session_state.likes_dirty else st.columns([1, 1, 1], vertical_alignment="center")
+
+if st.session_state.likes_dirty:
+    with cols[0]:
+        st.markdown('<span id="floating-bar-marker" class="layout-marker"></span>', unsafe_allow_html=True)
+        if st.button("💾", help="Beğenileri Kaydet", key="btn_save_likes"):
+            with st.spinner("Beğeniler kaydediliyor..."):
+                save_deals_df(st.session_state.df)
+                st.session_state.likes_dirty = False
+            st.rerun()
+    c_up, c_sc, c_lk = cols[1], cols[2], cols[3]
+else:
+    c_up, c_sc, c_lk = cols[0], cols[1], cols[2]
+
+with c_up:
+    if not st.session_state.likes_dirty:
+        st.markdown('<span id="floating-bar-marker" class="layout-marker"></span>', unsafe_allow_html=True)
     if st.button("📤", help="Broşür Yükle", key="btn_upload"):
         upload_dialog()
-with bar_c2:
+with c_sc:
     if st.button(
         "✨",
         help="Fiyatları Puanla",
@@ -809,7 +841,7 @@ with bar_c2:
         disabled=not st.session_state.needs_scoring,
     ):
         score_confirm_dialog()
-with bar_c3:
+with c_lk:
     like_btn_icon = "↩️" if st.session_state.view_liked else "❤️"
     like_btn_help = (
         "Ana Ekrana Dön" if st.session_state.view_liked else "Beğenilen Ürünler"
