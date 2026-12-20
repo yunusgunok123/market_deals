@@ -99,7 +99,7 @@ st.markdown(
         min-height: 0 !important;
     }
 
-    /* 3. Sayfa kenar boşlukları (alt kısım yüzen butonlara yer açar) */
+    /* 3. Sayfa kenar boşlukları */
     .block-container {
         padding-top: 0.75rem !important;
         padding-bottom: 130px !important;
@@ -116,15 +116,15 @@ st.markdown(
         margin: 0 !important;
         padding: 0 !important;
         justify-content: center !important;
-        align-items: center !important;
     }
 
-    /* 4. ÜST BAR: Market seçici (sol) + Tarih alanı (sağ) - tek satır, tam ortalı */
+    /* 4. ÜST BAR: Market seçici (SOL) + Tarih alanı (SAĞ) - masaüstünde de mobilde de sabit */
     div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) {
         display: flex !important;
         flex-direction: row !important;
         flex-wrap: nowrap !important;
         align-items: center !important;
+        justify-content: space-between !important;
         gap: 8px !important;
         width: 100% !important;
         margin-bottom: 0.5rem !important;
@@ -133,17 +133,30 @@ st.markdown(
     div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div[data-testid="stColumn"] {
         min-width: 0 !important;
         padding: 0 !important;
+        margin: 0 !important;
         display: flex !important;
         align-items: center !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div:first-child {
-        flex: 1 1 40% !important;
+    /* Market seçici kesinlikle SOLDA */
+    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div:nth-of-type(1) {
+        order: 1 !important;
+        flex: 1 1 42% !important;
+        max-width: 260px !important;
+        justify-content: flex-start !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div:last-child {
-        flex: 1 1 60% !important;
+    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div:nth-of-type(1) div[data-testid="stSelectbox"] {
+        width: 100% !important;
+        margin: 0 !important;
+    }
+    /* Tarih alanı kesinlikle SAĞDA */
+    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div:nth-of-type(2) {
+        order: 2 !important;
+        flex: 0 0 auto !important;
+        margin-left: auto !important;
+        justify-content: flex-end !important;
     }
 
-    /* Tarih satırı (◀ | tarih ● | ▶) - tüm elemanlar aynı yükseklik ve tam ortalı */
+    /* Tarih satırı (◀ | tarih ● | ▶) - tüm elemanlar aynı yükseklik ve dikey merkezde */
     div[data-testid="stHorizontalBlock"]:has(#date-row-marker) {
         display: flex !important;
         flex-direction: row !important;
@@ -151,8 +164,9 @@ st.markdown(
         align-items: center !important;
         justify-content: flex-end !important;
         gap: 4px !important;
-        width: 100% !important;
+        width: auto !important;
         margin: 0 !important;
+        height: 36px !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div[data-testid="column"],
     div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div[data-testid="stColumn"] {
@@ -161,14 +175,22 @@ st.markdown(
         flex: 0 0 auto !important;
         padding: 0 !important;
         margin: 0 !important;
+        height: 36px !important;
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div.stButton,
-    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stButton"] {
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stButton"],
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stElementContainer"],
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stMarkdown"],
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stMarkdownContainer"] {
         margin: 0 !important;
         padding: 0 !important;
+        height: 36px !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#date-row-marker) button {
         width: 34px !important;
@@ -181,10 +203,6 @@ st.markdown(
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
-    }
-    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) .stMarkdown {
-        margin: 0 !important;
-        padding: 0 !important;
     }
 
     /* 5. ÜRÜN KARTI + KALP: Kalp hep sağda, kartla aynı satırda */
@@ -294,11 +312,11 @@ st.markdown(
         font-size: 0.84rem;
         white-space: nowrap;
         height: 36px;
-        line-height: 36px;
+        line-height: 1;
         display: flex;
         align-items: center;
         justify-content: center;
-        padding: 0 2px;
+        padding: 0 4px;
         margin: 0;
     }
     </style>
