@@ -20,7 +20,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-MODEL_NAME = "gemini-3.1-flash-lite"  # Change to "gemini-2.5-flash" if needed
+MODEL_NAME = "gemini-3.1-flash-lite"  # Gerekirse "gemini-2.5-flash" yapabilirsiniz
 IMAGE_TARGET_WIDTH = 1300
 JPEG_QUALITY = 75
 BATCH_SIZE = 3
@@ -49,7 +49,7 @@ SHEET_COLUMNS = [
     "is_liked",
 ]
 
-# Edit your personal preferences here in code whenever you want
+# Tercihlerinizi istediğiniz zaman buradan güncelleyebilirsiniz
 SCORING_PREFERENCES = """
 - We generally buy a lot of meat (et/tavuk/balık), fruits, and vegetables.
 - Price per kilo/liter matters most, adjusted by product type (e.g. a €0.20/kg difference matters for potatoes, NOT for meat).
@@ -66,39 +66,150 @@ SCORING_PREFERENCES = """
 st.markdown(
     """
     <style>
-    .block-container {
-        padding-top: 1rem;
-        padding-bottom: 5.5rem;
-        padding-left: 0.75rem;
-        padding-right: 0.75rem;
+    /* 1. Streamlit'in kendi üst barını ve menüsünü gizle */
+    header[data-testid="stHeader"],
+    div[data-testid="stToolbar"],
+    div[data-testid="stDecoration"],
+    #MainMenu,
+    footer {
+        display: none !important;
+        visibility: hidden !important;
+        height: 0 !important;
     }
-    /* Floating Bottom-Right Action Bar */
-    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) {
-        position: fixed;
-        bottom: 16px;
-        right: 16px;
-        z-index: 9999;
-        width: auto !important;
-        background: rgba(25, 25, 30, 0.90);
-        backdrop-filter: blur(8px);
-        padding: 6px 10px;
-        border-radius: 999px;
-        box-shadow: 0 4px 16px rgba(0,0,0,0.35);
+
+    /* 2. Sayfa kenar boşluklarını mobil için optimize et */
+    .block-container {
+        padding-top: 0.75rem !important;
+        padding-bottom: 5.5rem !important;
+        padding-left: 0.6rem !important;
+        padding-right: 0.6rem !important;
+    }
+
+    /* 3. ÜST BAR: Telefonda asla alt satıra geçmeyen tek satır yapı */
+    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        align-items: center !important;
         gap: 6px !important;
+        width: 100% !important;
+        margin-bottom: 0.4rem !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div[data-testid="column"],
+    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div[data-testid="stColumn"] {
+        min-width: 0 !important;
+        padding: 0 !important;
+    }
+    /* Market seçici (sol) */
+    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div:first-child {
+        flex: 1 1 42% !important;
+    }
+    /* Tarih alanı (sağ) */
+    div[data-testid="stHorizontalBlock"]:has(#top-bar-marker) > div:last-child {
+        flex: 1 1 58% !important;
+    }
+    /* Tarih oklarını ve yazıyı tek satırda tut */
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        align-items: center !important;
+        justify-content: flex-end !important;
+        gap: 4px !important;
+        width: 100% !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div[data-testid="column"],
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div[data-testid="stColumn"] {
+        width: auto !important;
+        min-width: 0 !important;
+        flex: 0 0 auto !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(#date-row-marker) button {
+        padding: 0.25rem 0.5rem !important;
+        min-height: 36px !important;
+        font-size: 0.9rem !important;
+        line-height: 1 !important;
+    }
+
+    /* 4. ÜRÜN KARTI + KALP: Telefonda kalp hep sağda tek satırda kalsın */
+    div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        align-items: center !important;
+        gap: 6px !important;
+        margin-bottom: 0.2rem !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:first-child {
+        flex: 1 1 auto !important;
+        min-width: 0 !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:last-child {
+        flex: 0 0 44px !important;
+        min-width: 44px !important;
+        width: 44px !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(#deal-row-marker) > div:last-child button {
+        padding: 0.25rem !important;
+        min-height: 40px !important;
+        width: 42px !important;
+    }
+
+    /* 5. SAĞ ALT YÜZEN BAR: Tek satır, yan yana 3 yuvarlak buton */
+    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) {
+        position: fixed !important;
+        bottom: 16px !important;
+        right: 14px !important;
+        z-index: 9999 !important;
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        align-items: center !important;
+        justify-content: center !important;
+        width: auto !important;
+        background: rgba(25, 25, 30, 0.92) !important;
+        backdrop-filter: blur(8px);
+        padding: 6px 8px !important;
+        border-radius: 999px !important;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4) !important;
+        gap: 6px !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) > div[data-testid="column"],
+    div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) > div[data-testid="stColumn"] {
+        width: auto !important;
+        min-width: 0 !important;
+        flex: 0 0 auto !important;
     }
     div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) button {
         border-radius: 999px !important;
-        padding: 0.35rem 0.65rem !important;
-        min-height: 40px !important;
-        font-size: 1.15rem !important;
+        padding: 0 !important;
+        width: 44px !important;
+        height: 44px !important;
+        min-height: 44px !important;
+        font-size: 1.2rem !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
     }
+
+    /* Görünmez marker span'ların yer kaplamasını önle */
+    #top-bar-marker, #date-row-marker, #deal-row-marker, #floating-bar-marker {
+        display: none;
+    }
+
     .status-dot {
         display: inline-block;
-        width: 11px;
-        height: 11px;
+        width: 10px;
+        height: 10px;
         border-radius: 50%;
-        margin-left: 6px;
+        margin-left: 5px;
         vertical-align: middle;
+    }
+    .date-text {
+        font-weight: 600;
+        font-size: 0.84rem;
+        white-space: nowrap;
+        padding: 0 2px;
     }
     </style>
     """,
@@ -279,7 +390,6 @@ def extract_deals_from_pdf(pdf_bytes: bytes, progress_bar) -> List[dict]:
 
 def run_scoring(df: pd.DataFrame, active_week_dt: datetime) -> pd.DataFrame:
     client = get_gemini_client()
-    # 4-week window: 2 weeks before, 1 week before, this week, next week
     valid_weeks = {
         format_dmy(active_week_dt - timedelta(days=14)),
         format_dmy(active_week_dt - timedelta(days=7)),
@@ -357,8 +467,10 @@ if "needs_scoring" not in st.session_state:
     st.session_state.needs_scoring = False
 if "df" not in st.session_state:
     st.session_state.df = load_deals_df()
-    # Enable scoring button if there are unscored rows in sheet
-    if not st.session_state.df.empty and st.session_state.df["priority_score"].isna().any():
+    if (
+        not st.session_state.df.empty
+        and st.session_state.df["priority_score"].isna().any()
+    ):
         st.session_state.needs_scoring = True
 
 df = st.session_state.df
@@ -380,7 +492,6 @@ def upload_dialog():
         with st.spinner("Market ve hafta kontrol ediliyor..."):
             meta = detect_folder_meta(pdf_bytes, known_markets)
 
-        # Duplicate check BEFORE running full extraction
         if not df.empty:
             dup = df[
                 (df["market"].str.lower() == meta.market.lower())
@@ -392,9 +503,7 @@ def upload_dialog():
                 )
                 return
 
-        st.info(
-            f"Tespit edilen: **{meta.market}** | Hafta: **{meta.folder_date}**"
-        )
+        st.info(f"Tespit edilen: **{meta.market}** | Hafta: **{meta.folder_date}**")
         pbar = st.progress(0, text="Ürünler okunuyor...")
         new_deals = extract_deals_from_pdf(pdf_bytes, pbar)
 
@@ -428,9 +537,7 @@ def upload_dialog():
         parsed_dt = parse_dmy(meta.folder_date)
         if parsed_dt:
             st.session_state.active_week_dt = parsed_dt
-        st.success(
-            f"{len(new_rows)} ürün kaydedildi! Puanlamak için ✨ butonuna basın."
-        )
+        st.success(f"{len(new_rows)} ürün kaydedildi! Puanlamak için ✨ butonuna basın.")
         st.rerun()
 
 @st.dialog("Puanlamayı Başlat")
@@ -455,18 +562,19 @@ def score_confirm_dialog():
             st.rerun()
 
 # ---------------------------------------------------------------------------
-# TOP BAR: MARKET SELECTOR (LEFT) | WEEK ARROWS + DOT (RIGHT)
+# TOP BAR: MARKET SELECTOR (LEFT) | WEEK ARROWS + DOT (RIGHT) - ALWAYS 1 ROW
 # ---------------------------------------------------------------------------
 known_markets = (
     sorted(df["market"].dropna().unique().tolist()) if not df.empty else []
 )
 active_week_str = format_dmy(st.session_state.active_week_dt)
 
-top_left, top_right = st.columns([1.2, 1.5], vertical_alignment="center")
+top_left, top_right = st.columns([1.1, 1.4], vertical_alignment="center")
 with top_left:
+    st.markdown('<span id="top-bar-marker"></span>', unsafe_allow_html=True)
     selected_market = st.selectbox(
         "Market",
-        options=known_markets if known_markets else ["Henüz market yok"],
+        options=known_markets if known_markets else ["Henüz yok"],
         label_visibility="collapsed",
         disabled=st.session_state.view_liked or not known_markets,
     )
@@ -480,20 +588,20 @@ with top_right:
         ].empty
     dot_color = "#2ecc71" if has_folder_this_week else "#e74c3c"
 
-    a1, a2, a3 = st.columns([0.5, 2.0, 0.5], vertical_alignment="center")
+    a1, a2, a3 = st.columns([1, 3, 1], vertical_alignment="center")
     with a1:
-        if st.button("◀", key="prev_week", use_container_width=True):
+        st.markdown('<span id="date-row-marker"></span>', unsafe_allow_html=True)
+        if st.button("◀", key="prev_week"):
             st.session_state.active_week_dt -= timedelta(days=7)
             st.rerun()
     with a2:
         st.markdown(
-            f"<div style='text-align:center; font-weight:600; font-size:0.88rem;'>"
-            f"{active_week_str}<span class='status-dot' style='background:{dot_color};'></span>"
-            f"</div>",
+            f"<div class='date-text'>{active_week_str}"
+            f"<span class='status-dot' style='background:{dot_color};'></span></div>",
             unsafe_allow_html=True,
         )
     with a3:
-        if st.button("▶", key="next_week", use_container_width=True):
+        if st.button("▶", key="next_week"):
             st.session_state.active_week_dt += timedelta(days=7)
             st.rerun()
 
@@ -521,6 +629,7 @@ def render_deal_rows(view_df: pd.DataFrame):
         pkg_txt = f" ({row['price_per_kg_or_l']})" if row["price_per_kg_or_l"] else ""
 
         with c_card:
+            st.markdown('<span id="deal-row-marker"></span>', unsafe_allow_html=True)
             label = f"**{score_txt}** | {row['product_name_tr']} — **{price_txt}**{unit_txt}"
             with st.expander(label, expanded=False):
                 st.caption(
@@ -534,7 +643,7 @@ def render_deal_rows(view_df: pd.DataFrame):
                     st.caption("Henüz puanlanmadı.")
         with c_heart:
             heart_icon = "❤️" if row["is_liked"] else "🤍"
-            if st.button(heart_icon, key=f"like_{idx}", use_container_width=True):
+            if st.button(heart_icon, key=f"like_{idx}"):
                 toggle_like(idx)
                 st.rerun()
 
@@ -552,7 +661,6 @@ else:
         if market_df.empty:
             st.info(f"{selected_market} için veri yok.")
         else:
-            # Use selected week if present, otherwise fall back to latest uploaded folder for that market
             week_match = market_df[market_df["folder_date"] == active_week_str]
             if not week_match.empty:
                 active_df = week_match.copy()
@@ -572,7 +680,6 @@ else:
             if selected_cat and selected_cat != "Tümü":
                 active_df = active_df[active_df["category"] == selected_cat]
 
-            # Sort by priority_score descending (unscored at bottom)
             active_df = active_df.sort_values(
                 by=["priority_score", "deal_price"],
                 ascending=[False, True],
@@ -581,7 +688,7 @@ else:
             render_deal_rows(active_df)
 
 # ---------------------------------------------------------------------------
-# FLOATING BOTTOM-RIGHT ACTION BAR (UPLOAD | SCORE | LIKED)
+# FLOATING BOTTOM-RIGHT ACTION BAR (UPLOAD | SCORE | LIKED) - ALWAYS 1 ROW
 # ---------------------------------------------------------------------------
 bar_c1, bar_c2, bar_c3 = st.columns([1, 1, 1])
 with bar_c1:
