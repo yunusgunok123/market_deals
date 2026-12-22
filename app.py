@@ -33,14 +33,131 @@ SCORE_BATCH = 24
 MAX_ATTEMPTS = 3
 ALL = "Tüm Marketler"
 
-st.markdown('''<style>
+st.markdown("""<style>
+/* Material-inspired surfaces, accessible contrast, automatic dark/light support. */
+:root { --m-accent:#2563eb; --m-surface:#ffffff; --m-muted:#f3f6fb;
+  --m-border:#dbe2ed; --m-text:#1c2738; --m-shadow:0 3px 14px rgba(27,39,62,.09); }
+@media (prefers-color-scheme: dark) {
+ :root { --m-accent:#8ab4ff; --m-surface:#222630; --m-muted:#2d3340;
+   --m-border:#454d5e; --m-text:#eef1f7; --m-shadow:0 4px 18px rgba(0,0,0,.25); }
+}
 header[data-testid="stHeader"], #MainMenu, footer, .stDeployButton {display:none!important}
-.block-container {max-width:960px;padding:0.8rem 0.75rem 120px}
-div[data-testid="stHorizontalBlock"]:has(#action-marker) {position:fixed!important;right:14px;bottom:calc(65px + env(safe-area-inset-bottom,0px));z-index:9999;width:auto!important;padding:6px!important;background:#22252de8;border:1px solid #7777;border-radius:30px;box-shadow:0 5px 22px #0005;gap:5px}
-div[data-testid="stHorizontalBlock"]:has(#action-marker)>div {min-width:42px!important;width:42px!important;flex:0 0 42px!important}
-div[data-testid="stHorizontalBlock"]:has(#action-marker) button {width:42px;min-height:42px;border-radius:50%;padding:0;background:#ffffff16;color:white}
-@media(max-width:600px){.block-container{padding-left:0.5rem;padding-right:0.5rem} div[data-testid="stHorizontalBlock"]:has(#deal-marker){gap:5px} }
-</style>''', unsafe_allow_html=True)
+.block-container {max-width:960px!important;padding:1rem .75rem 145px!important}
+/* Marker elements are structural only: they must never occupy height. */
+div[data-testid="stElementContainer"]:has(> div[data-testid="stMarkdown"] #deal-marker),
+div[data-testid="stElementContainer"]:has(> div[data-testid="stMarkdown"] #action-marker),
+div[data-testid="stElementContainer"]:has(> div[data-testid="stMarkdown"] #nav-marker),
+div[data-testid="stElementContainer"]:has(#deal-marker),
+div[data-testid="stElementContainer"]:has(#action-marker),
+div[data-testid="stElementContainer"]:has(#nav-marker) {
+ display:none!important;height:0!important;min-height:0!important;margin:0!important;padding:0!important;
+}
+/* Deal row: keep card and heart centered in exactly the same 48px track. */
+div[data-testid="stHorizontalBlock"]:has(#deal-marker) {
+ display:flex!important;flex-flow:row nowrap!important;align-items:flex-start!important;
+ gap:8px!important;width:100%!important;margin:0 0 7px!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#deal-marker)>div:first-child {
+ flex:1 1 0!important;min-width:0!important;width:auto!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#deal-marker)>div:last-child {
+ flex:0 0 48px!important;min-width:48px!important;width:48px!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#deal-marker)>div>div[data-testid="stVerticalBlock"] {
+ gap:0!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#deal-marker) details {
+ background:var(--m-surface)!important;border:1px solid var(--m-border)!important;
+ border-radius:14px!important;box-shadow:var(--m-shadow)!important;overflow:hidden!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#deal-marker) details summary {
+ min-height:48px!important;box-sizing:border-box!important;display:flex!important;
+ align-items:center!important;padding:8px 12px!important;line-height:1.35!important;
+ font-size:.89rem!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#deal-marker)>div:last-child button {
+ height:48px!important;min-height:48px!important;width:48px!important;
+ padding:0!important;margin:0!important;border-radius:14px!important;
+ background:var(--m-surface)!important;border:1px solid var(--m-border)!important;
+ box-shadow:var(--m-shadow)!important;font-size:1.2rem!important;
+ display:flex!important;align-items:center!important;justify-content:center!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#deal-marker)>div:last-child div[data-testid="stButton"] {
+ margin:0!important;padding:0!important;
+}
+/* Bottom action bar: one fixed, single-line flex container. */
+div[data-testid="stHorizontalBlock"]:has(#action-marker) {
+ position:fixed!important;right:14px!important;
+ bottom:calc(18px + env(safe-area-inset-bottom,0px))!important;
+ z-index:999999!important;display:flex!important;flex-flow:row nowrap!important;
+ justify-content:center!important;align-items:center!important;
+ width:max-content!important;max-width:calc(100vw - 24px)!important;
+ height:60px!important;min-height:60px!important;box-sizing:border-box!important;
+ padding:6px!important;margin:0!important;gap:5px!important;
+ background:var(--m-surface)!important;border:1px solid var(--m-border)!important;
+ border-radius:999px!important;box-shadow:0 8px 32px rgba(0,0,0,.22)!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#action-marker)>div {
+ flex:0 0 46px!important;min-width:46px!important;width:46px!important;
+ height:46px!important;min-height:46px!important;margin:0!important;padding:0!important;
+ display:flex!important;align-items:center!important;justify-content:center!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#action-marker)>div>div[data-testid="stVerticalBlock"] {
+ gap:0!important;justify-content:center!important;align-items:center!important;
+ width:46px!important;height:46px!important;min-height:46px!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#action-marker) div[data-testid="stButton"],
+div[data-testid="stHorizontalBlock"]:has(#action-marker) div[data-testid="stElementContainer"]:has(button) {
+ width:46px!important;height:46px!important;min-height:46px!important;
+ margin:0!important;padding:0!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#action-marker) button {
+ display:flex!important;align-items:center!important;justify-content:center!important;
+ width:46px!important;height:46px!important;min-height:46px!important;
+ padding:0!important;margin:0!important;border:0!important;
+ border-radius:50%!important;background:var(--m-muted)!important;
+ color:var(--m-text)!important;font-size:1.18rem!important;line-height:1!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#action-marker) button:hover {
+ background:var(--m-border)!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#action-marker) button[kind="primary"] {
+ background:var(--m-accent)!important;color:#fff!important;
+}
+/* Compact date navigation with a true material pill. */
+div[data-testid="stHorizontalBlock"]:has(#nav-marker) {
+ display:flex!important;flex-flow:row nowrap!important;align-items:center!important;
+ justify-content:flex-end!important;gap:5px!important;margin:0!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#nav-marker)>div:first-child,
+div[data-testid="stHorizontalBlock"]:has(#nav-marker)>div:last-child {
+ flex:0 0 38px!important;min-width:38px!important;width:38px!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#nav-marker)>div:nth-child(2) {
+ flex:0 1 auto!important;min-width:0!important;width:auto!important;
+}
+div[data-testid="stHorizontalBlock"]:has(#nav-marker) button {
+ height:40px!important;min-height:40px!important;width:38px!important;
+ padding:0!important;border-radius:12px!important;
+ background:var(--m-surface)!important;border:1px solid var(--m-border)!important;
+}
+.date-pill {
+ height:40px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;
+ gap:9px;padding:0 13px;border-radius:12px;background:var(--m-surface);
+ border:1px solid var(--m-border);box-shadow:var(--m-shadow);
+ color:var(--m-text);font-size:.86rem;font-weight:650;white-space:nowrap;
+}
+.date-dot {height:10px;width:10px;display:inline-block;flex-shrink:0;border-radius:50%;
+ box-shadow:0 0 0 3px rgba(128,128,128,.1)}
+div[data-testid="stPills"] button {border-radius:999px!important}
+button:focus-visible, summary:focus-visible {outline:3px solid var(--m-accent)!important;outline-offset:2px!important}
+@media(max-width:600px) {
+ .block-container {padding:.65rem .55rem 120px!important}
+ div[data-testid="stHorizontalBlock"]:has(#deal-marker) {gap:6px!important}
+ div[data-testid="stHorizontalBlock"]:has(#action-marker) {right:10px!important;bottom:calc(12px + env(safe-area-inset-bottom,0px))!important}
+ .date-pill {padding:0 8px;font-size:.76rem;gap:6px}
+}
+</style>""", unsafe_allow_html=True)
 
 class Meta(BaseModel):
     market: str
@@ -628,10 +745,18 @@ with right:
     nxt = [d for d in dates if d > st.session_state.day]
     c1, c2, c3 = st.columns([1, 3, 1], vertical_alignment="center")
     with c1:
+        st.markdown('<span id="nav-marker" style="display:none"></span>', unsafe_allow_html=True)
         if st.button("◀", disabled=not prev):
             st.session_state.day = prev[-1]; st.session_state.show_all = False; st.rerun()
     with c2:
-        st.markdown(f"**{dmy(st.session_state.day)}**")
+        _, valid_flyers = active_view(df, selected, st.session_state.day)
+        dot = "#16a34a" if valid_flyers else "#dc2626"
+        label = "Aktif broşür var" if valid_flyers else "Aktif broşür yok"
+        st.markdown(
+            f'<div class="date-pill" title="{label}">'
+            f'{dmy(st.session_state.day)}<span class="date-dot" style="background:{dot}"></span></div>',
+            unsafe_allow_html=True,
+        )
     with c3:
         if st.button("▶", disabled=not nxt):
             st.session_state.day = nxt[0]; st.session_state.show_all = False; st.rerun()
