@@ -430,6 +430,9 @@ def meat_value_context(row) -> str:
         "Asıl ölçüt: ödenen paranın karşılığında alınan gerçek et kalitesi ve değer."
     )
 
+PREFERENCES = 'You are evaluating NL/DE grocery flyer deals for a household. 1=bad, 10=excellent.\nPrioritize genuine cheap staples, eggs, pickles, chocolate, meat, fruits, vegetables. Pork target ~€6/kg, <€8/kg good; general meat <€10/kg; vegetables ideally <€1/kg, special produce up to €2/kg; potatoes only exceptional at <=€0.30/kg; cola <=€0.50/L; milk <=€1/L.\nCompare similar products across different supermarkets and earlier/future flyer weeks. Future offers matter: recommend waiting if a comparable item will be cheaper next week. Same product TYPE matters more than brand, but DO NOT compare pork to beef, premium cuts to minced meat, or unrelated varieties. Similarity hints are NOT proof of equivalence. Never claim a competitor is cheaper unless comparable type and unit price support it. If a cheaper comparable exists, name its market and €/kg or €/L in the Turkish reason. Favor liked product types only when unusually cheap. Reason max 10 Turkish words.\nFor meat, assess actual quality-for-money, cut quality, declared fat/meat content, processing, freshness indications, and comparable offers. Do not classify by bone status or invent composition percentages.\n'
+
+
 def score_dataframe(df, active, all_dates, only_unscored, progress, selected_categories=None):
     out = df.copy()
     if not all_dates:
