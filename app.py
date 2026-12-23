@@ -774,9 +774,20 @@ else:
     if not active:
         st.info("Bu tarihte aktif broşür yok. Tarih oklarını kullanın veya PDF yükleyin.")
 if not view.empty:
-    query = st.text_input("Ürün Ara", placeholder="🔍 Ürün ara...", label_visibility="collapsed").strip().lower()
+    search_col, sort_col = st.columns([4, 1.55], gap="small", vertical_alignment="center")
+    with search_col:
+        query = st.text_input(
+            "Ürün Ara", placeholder="🔍 Ürün ara...", label_visibility="collapsed", key="catalog_search"
+        ).strip().lower()
+    with sort_col:
+        sort_mode = st.selectbox(
+            "Sırala",
+            ["Önemlilik ↓", "Fiyat ↑", "Fiyat ↓", "Birim fiyat ↑", "Birim fiyat ↓", "En yeni", "İsim A-Z"],
+            label_visibility="collapsed",
+            key="catalog_sort",
+        )
     category = st.pills("Kategori", CATEGORIES, default="Tümü", label_visibility="collapsed") if not st.session_state.liked_view else "Tümü"
-    sig = (selected, st.session_state.day, query, category, st.session_state.liked_view)
+    sig = (selected, st.session_state.day, query, category, sort_mode, st.session_state.liked_view)
     if st.session_state.get("filter_sig") != sig:
         st.session_state.filter_sig = sig
         st.session_state.show_all = False
@@ -787,7 +798,29 @@ if not view.empty:
         for col in ("product_name_tr", "original_name", "market", "score_reason_tr"):
             mask |= view[col].str.lower().str.contains(query, regex=False, na=False)
         view = view[mask]
-    view = view.sort_values("deal_price")
+    if sort_mode == "Önemlilik ↓":
+        # Highest priority first; unscored items last. Price breaks equal-score ties.
+        view = view.sort_values(["priority_score", "deal_price"], ascending=[False, True], na_position="last")
+    elif sort_mode == "Fiyat ↑":
+        view = view.sort_values(["deal_price", "priority_score"], ascending=[True, False], na_position="last")
+    elif sort_mode == "Fiyat ↓":
+        view = view.sort_values(["deal_price", "priority_score"], ascending=[False, False], na_position="last")
+    elif sort_mode in ("Birim fiyat ↑", "Birim fiyat ↓"):
+        # Missing/ambiguous unit prices are always last. €/kg and €/L are separate
+        # measures, so this is most meaningful after choosing a product category.
+        view = view.copy()
+        view["_sort_unit_price"] = [
+            normalized_unit_price(r.deal_price, r.unit_size, r.price_per_kg_or_l)[0]
+            for r in view.itertuples()
+        ]
+        ascending = sort_mode == "Birim fiyat ↑"
+        view = view.sort_values(
+            ["_sort_unit_price", "deal_price"], ascending=[ascending, True], na_position="last"
+        )
+    elif sort_mode == "En yeni":
+        view = view.sort_values(["_date", "priority_score", "deal_price"], ascending=[False, False, True], na_position="last")
+    elif sort_mode == "İsim A-Z":
+        view = view.sort_values(["product_name_tr", "deal_price"], ascending=[True, True], key=lambda col: col.str.casefold() if col.name == "product_name_tr" else col, na_position="last")
     render_rows(view)
 
 buttons = st.columns(5 if st.session_state.dirty else 4, vertical_alignment="center")
