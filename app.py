@@ -80,6 +80,13 @@ div[data-testid="stHorizontalBlock"]:has(#top-bar-marker)>div:last-child{margin-
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) {margin-left:auto!important;gap:4px!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) div[data-testid="stElementContainer"]:has(.date-pill){display:flex!important;align-items:center!important;justify-content:center!important;height:38px!important;margin:0!important;padding:0!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) div[data-testid="stMarkdownContainer"] p{margin:0!important}
+
+/* DATE: all three controls share the same 38px baseline; no Markdown paragraph margin. */
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) {height:38px!important;min-height:38px!important;align-items:center!important}
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) > div {height:38px!important;min-height:38px!important;align-self:center!important;display:flex!important;align-items:center!important;justify-content:center!important}
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) div[data-testid="stVerticalBlock"] {height:38px!important;min-height:38px!important;gap:0!important;justify-content:center!important}
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) div[data-testid="stElementContainer"]:has(.date-pill) {height:38px!important;min-height:38px!important;margin:0!important;padding:0!important;display:flex!important;align-items:center!important}
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) .date-pill {height:38px!important;min-height:38px!important;margin:0!important;vertical-align:middle!important}
 </style>""", unsafe_allow_html=True)
 
 class Meta(BaseModel):
@@ -661,8 +668,33 @@ def manage_dialog():
                 except Exception as e:
                     st.error(str(e))
     with b:
-        st.write("PDF: 3.1 Flash-Lite | Puanlama: 3.1 Flash-Lite | Thinking: kapalı")
-        st.write("€0.10 altı fiyatlar atılır. Gıda dışı ve pahalı birim fiyatlar otomatik 5/10 alır.")
+        st.markdown("### Modeller ve çalışma sınırları")
+        st.markdown(f"""
+- **PDF okuma:** `{LITE}`; **puanlama:** `{LITE}`.
+- **Thinking:** `thinking_budget=0` (istek yapılandırması).
+- **Eşzamanlı PDF sayfası:** `{PARSE_WORKERS}`; **puanlama grubu:** `{SCORE_WORKERS}`.
+- **Puanlama grup büyüklüğü:** `{SCORE_BATCH}`; **API denemesi:** en fazla `{MAX_ATTEMPTS}`.
+- **Tek API isteği zaman aşımı:** `45 saniye`.
+- **Minimum kabul edilen ürün fiyatı:** `€{MIN_PRICE:.2f}`. Altındaki fiyatlar kaydedilmez.
+- **Puanlama kapsamı:** seçilen kategoriler, aktif tarih ±14/13 gün veya tüm broşürler.
+- **Başarısız puanlar:** yeniden denenir; çözülemeyenler raporlanır.
+""")
+        st.markdown("### Otomatik ön filtre: 5/10")
+        st.markdown("""
+- **Beğenilenler, turşu ve yumurta:** asla otomatik elenmez; Gemini'ye gider.
+- **Diğer / gıda dışı:** yalnızca **€15 altındaki kıyafetler** Gemini'ye gider; diğerleri 5/10.
+- **Et ve Balık:** **€14/kg üzeri** 5/10.
+- **Meyve ve Sebze:** **€2/kg üzeri** 5/10.
+- **Gazlı içecekler:** **€0.50/L üzeri** 5/10 (çikolata eşleşmez).
+- **Süt ve yoğurt:** **€1.00/L üzeri** 5/10 (peynir, tereyağı, bitkisel süt hariç).
+- Birim fiyat bulunamazsa bu eşiklere dayanarak otomatik eleme yapılmaz.
+""")
+        st.markdown("### Gemini puanlama ölçütleri (tam kullanılan metin)")
+        st.code(PREFERENCES.strip(), language="text")
+        st.markdown("### PDF çıkarma kuralları (tam kullanılan metin)")
+        st.code(EXTRACT_PROMPT.strip(), language="text")
+        st.markdown("### Kategori seçenekleri")
+        st.write(", ".join(CATEGORIES[1:]))
 
 if st.session_state.report and st.session_state.report["failed"]:
     with st.expander(f"⚠️ {len(st.session_state.report['failed'])} ürün puanlanamadı", expanded=True):
@@ -690,11 +722,13 @@ with right:
         _, valid_flyers = active_view(df, selected, st.session_state.day)
         dot = "#16a34a" if valid_flyers else "#dc2626"
         label = "Aktif broşür var" if valid_flyers else "Aktif broşür yok"
-        st.markdown(
+        # st.markdown wraps block HTML in a Markdown paragraph, shifting the date pill
+        # roughly 10px below the arrow buttons. st.html avoids that wrapper entirely.
+        date_html = (
             f'<div id="date-row-marker" class="date-pill" title="{label}">'
-            f'{dmy(st.session_state.day)}<span class="status-dot" style="background:{dot}"></span></div>',
-            unsafe_allow_html=True,
+            f'{dmy(st.session_state.day)}<span class="status-dot" style="background:{dot}"></span></div>'
         )
+        st.html(date_html)
     with c3:
         if st.button("▶", disabled=not nxt):
             st.session_state.day = nxt[0]; st.session_state.show_all = False; st.rerun()
