@@ -25,7 +25,7 @@ st.set_page_config(page_title="Market İndirimleri", page_icon="🛒", layout="w
 LITE = "gemini-3.1-flash-lite"
 STRONG = LITE  # Scoring also uses Flash-Lite
 CATEGORIES = ["Tümü", "Et ve Balık", "Meyve ve Sebze", "Süt Ürünleri ve Peynir", "Atıştırmalık ve İçecek", "Diğer Gıda", "Diğer"]
-COLS = ["market", "folder_date", "product_name_tr", "original_name", "category", "deal_price", "unit_size", "price_per_kg_or_l", "priority_score", "score_reason_tr", "is_liked"]
+COLS = ["market", "folder_date", "product_name_tr", "original_name", "category", "deal_price", "unit_size", "price_per_kg_or_l", "priority_score", "score_reason_tr", "is_liked", "source_page"]
 MIN_PRICE = 0.10
 PARSE_WORKERS = 4
 SCORE_WORKERS = 4
@@ -221,6 +221,9 @@ def read_sheet():
         df[c] = pd.to_numeric(df[c], errors="coerce")
     for c in ("market", "folder_date", "product_name_tr", "original_name", "category", "unit_size", "price_per_kg_or_l", "score_reason_tr"):
         df[c] = df[c].fillna("").astype(str).str.strip().replace({"nan": "", "None": ""})
+    # Old rows have no page provenance. Never invent a page number.
+    df["source_page"] = pd.to_numeric(df["source_page"], errors="coerce")
+    df.loc[~df["source_page"].ge(1), "source_page"] = float("nan")
     df["is_liked"] = df["is_liked"].astype(str).str.lower().isin(["true", "1", "1.0", "yes"])
     df["category"] = df["category"].map(norm_category)
     df = df[df["deal_price"].ge(MIN_PRICE)].reset_index(drop=True)
@@ -294,6 +297,10 @@ For multi-buy offers record TOTAL paid amount and TOTAL quantity (2 voor €5 fo
 Extract the exact Dutch/German original name, short Turkish translation, and category.
 Categories: Et ve Balık; Meyve ve Sebze; Süt Ürünleri ve Peynir; Atıştırmalık ve İçecek; Diğer Gıda; Diğer.
 Use empty string for unknown quantity or unit price. Never treat a number from another product as this product's price.
+Only extract products visibly present on THIS page. Do not invent products, amounts, pack sizes or deals.
+A product must have its own clearly legible name and matching cash price in the same offer.
+Distinguish price PER kg/L from total pack price; approximate weight is not a pack price.
+If the price belongs to a neighboring item or the offer is ambiguous, skip the item.
 For printed per 100g/100ml unit price convert to per kg/L. Never include free coupons as paid products."""
 
 
@@ -326,6 +333,7 @@ def extract_pdf(pdf, progress):
             d["category"] = norm_category(d["category"])
             val, unit = normalized_unit_price(price, d["unit_size"], d["price_per_kg_or_l"])
             d["price_per_kg_or_l"] = f"€{val:.2f}/{unit}" if val is not None else ""
+            d["source_page"] = i + 1  # PDF page number from PyMuPDF, not Gemini.
             rows.append(d)
     return rows, failures
 
@@ -787,6 +795,10 @@ def render_rows(view):
             label = f"**{score}** | {r['product_name_tr']} | **€{r['deal_price']:.2f}** {r['unit_size']}{suffix}"
             with st.expander(label):
                 badge_values = [r["original_name"], r["market"], r["folder_date"], r["category"]]
+                # Show source page only for products actually extracted from a PDF.
+                page_num = pd.to_numeric(r.get("source_page"), errors="coerce")
+                if pd.notna(page_num) and page_num >= 1 and float(page_num).is_integer():
+                    badge_values.append(f"📄 Sayfa {int(page_num)}")
                 badges = "".join(
                     f'<span class="deal-info-badge">{html.escape(str(v))}</span>'
                     for v in badge_values if str(v).strip()
