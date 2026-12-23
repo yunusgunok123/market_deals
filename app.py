@@ -28,6 +28,7 @@ CATEGORIES = ["Tümü", "Et ve Balık", "Meyve ve Sebze", "Süt Ürünleri ve Pe
 COLS = ["market", "folder_date", "product_name_tr", "original_name", "category", "deal_price", "unit_size", "price_per_kg_or_l", "priority_score", "score_reason_tr", "is_liked", "source_page"]
 MIN_PRICE = 0.10
 PARSE_WORKERS = 4
+SKIP_LAST_PAGES = 4  # Promotional/advertisement pages at the end of each flyer.
 SCORE_WORKERS = 4
 SCORE_BATCH = 24
 MAX_ATTEMPTS = 3
@@ -306,7 +307,16 @@ For printed per 100g/100ml unit price convert to per kg/L. Never include free co
 
 def extract_pdf(pdf, progress):
     with fitz.open(stream=pdf, filetype="pdf") as doc:
-        pages = [page_jpeg(doc[i]) for i in range(len(doc))]
+        total_pages = len(doc)
+        parse_count = total_pages - SKIP_LAST_PAGES
+        if parse_count <= 0:
+            raise ValueError(
+                f"Broşür yalnızca {total_pages} sayfa; son {SKIP_LAST_PAGES} sayfa "
+                "atlanacağı için işlenecek sayfa kalmadı."
+            )
+        # Do not render, send to Gemini, or extract from the final four pages.
+        # Indices remain original PDF indices, so source_page = i + 1 stays correct.
+        pages = [page_jpeg(doc[i]) for i in range(parse_count)]
     def work(i):
         try:
             result = call_ai(LITE, [types.Part.from_bytes(data=pages[i], mime_type="image/jpeg"), EXTRACT_PROMPT], Deals, 12000)
@@ -710,6 +720,7 @@ def manage_dialog():
 - **PDF okuma:** `{LITE}`; **puanlama:** `{LITE}`.
 - **Thinking:** `thinking_budget=0` (istek yapılandırması).
 - **Eşzamanlı PDF sayfası:** `{PARSE_WORKERS}`; **puanlama grubu:** `{SCORE_WORKERS}`.
+- **PDF sayfa filtresi:** Son `{SKIP_LAST_PAGES}` sayfa her zaman atlanır.
 - **Puanlama grup büyüklüğü:** `{SCORE_BATCH}`; **API denemesi:** en fazla `{MAX_ATTEMPTS}`.
 - **Tek API isteği zaman aşımı:** `45 saniye`.
 - **Minimum kabul edilen ürün fiyatı:** `€{MIN_PRICE:.2f}`. Altındaki fiyatlar kaydedilmez.
