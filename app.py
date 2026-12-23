@@ -41,9 +41,9 @@ header[data-testid="stHeader"],div[data-testid="stToolbar"],.stDeployButton,#Mai
 div[data-testid="stElementContainer"]:has(span.layout-marker){display:none!important;height:0!important;min-height:0!important;margin:0!important;padding:0!important}
 /* Top row, date controls */
 div[data-testid="stHorizontalBlock"]:has(#top-bar-marker){display:flex!important;flex-flow:row nowrap!important;align-items:center!important;gap:8px!important;margin-bottom:.45rem!important}
-div[data-testid="stHorizontalBlock"]:has(#top-bar-marker)>div:first-child{flex:1 1 auto!important;min-width:0!important;max-width:280px!important}
-div[data-testid="stHorizontalBlock"]:has(#top-bar-marker)>div:last-child{flex:0 0 auto!important;min-width:0!important}
-div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)){display:flex!important;flex-flow:row nowrap!important;align-items:center!important;justify-content:flex-end!important;gap:3px!important;height:38px!important}
+div[data-testid="stHorizontalBlock"]:has(#top-bar-marker)>div:first-child{flex:1 1 auto!important;min-width:0!important;max-width:380px!important}
+div[data-testid="stHorizontalBlock"]:has(#top-bar-marker)>div:last-child{flex:1 1 auto!important;min-width:0!important;display:flex!important;justify-content:flex-end!important;align-items:center!important}
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)){display:flex!important;flex-flow:row nowrap!important;align-items:center!important;justify-content:flex-end!important;gap:4px!important;height:38px!important;width:max-content!important;margin-left:auto!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker))>div{flex:0 0 auto!important;width:auto!important;min-width:0!important;align-self:center!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) div[data-testid="stVerticalBlock"]{gap:0!important;align-items:center!important;justify-content:center!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) button{width:34px!important;height:38px!important;min-height:38px!important;padding:0!important;border-radius:10px!important}
@@ -73,6 +73,13 @@ div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) button:hover{back
 div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker) button[kind="primary"]{background:#2ecc71!important;color:#111!important}
 @media(min-width:768px){.block-container{padding-top:1.1rem!important;padding-bottom:150px!important}div[data-testid="stHorizontalBlock"]:has(#floating-bar-marker){bottom:84px!important;right:28px!important}}
 @media(max-width:600px){.block-container{padding-left:.55rem!important;padding-right:.55rem!important}}
+
+/* DATE FIX: keep right navigation flush with content edge at all widths. */
+div[data-testid="stHorizontalBlock"]:has(#top-bar-marker){width:100%!important;justify-content:space-between!important}
+div[data-testid="stHorizontalBlock"]:has(#top-bar-marker)>div:last-child{margin-left:auto!important;max-width:max-content!important}
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) {margin-left:auto!important;gap:4px!important}
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) div[data-testid="stElementContainer"]:has(.date-pill){display:flex!important;align-items:center!important;justify-content:center!important;height:38px!important;margin:0!important;padding:0!important}
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) div[data-testid="stMarkdownContainer"] p{margin:0!important}
 </style>""", unsafe_allow_html=True)
 
 class Meta(BaseModel):
@@ -394,13 +401,15 @@ Prioritize genuine cheap staples, eggs, pickles, chocolate, meat, fruits, vegeta
 Compare similar products across different supermarkets and earlier/future flyer weeks. Future offers matter: recommend waiting if a comparable item will be cheaper next week. Same product TYPE matters more than brand, but DO NOT compare pork to beef, premium cuts to minced meat, or unrelated varieties. Similarity hints are NOT proof of equivalence. Never claim a competitor is cheaper unless comparable type and unit price support it. If a cheaper comparable exists, name its market and €/kg or €/L in the Turkish reason. Favor liked product types only when unusually cheap. Reason max 10 Turkish words."""
 
 
-def score_dataframe(df, active, all_dates, only_unscored, progress):
+def score_dataframe(df, active, all_dates, only_unscored, progress, selected_categories=None):
     out = df.copy()
     if not all_dates:
         start, end = active - timedelta(days=14), active + timedelta(days=13)
         eligible = out.index[out["_date"].apply(lambda d: d is not None and start <= d <= end)].tolist()
     else:
         eligible = out.index.tolist()
+    if selected_categories is not None:
+        eligible = [i for i in eligible if out.at[i, "category"] in selected_categories]
     if only_unscored:
         eligible = [i for i in eligible if pd.isna(out.at[i, "priority_score"])]
     auto, targets = 0, []
@@ -587,19 +596,32 @@ def score_dialog():
     only_unscored = mode == "Sadece puanlanmamışlar"
     all_dates = scope == "Tüm broşürler"
     subset = df if all_dates else df[df["_date"].apply(lambda d: d is not None and st.session_state.day-timedelta(days=14) <= d <= st.session_state.day+timedelta(days=13))]
+    st.caption("Puanlanacak ürün türleri (dokunarak aç/kapat)")
+    selected_categories = st.pills(
+        "Ürün türleri", CATEGORIES[1:], default=CATEGORIES[1:],
+        selection_mode="multi", label_visibility="collapsed", key="score_categories",
+    )
+    selected_categories = set(selected_categories or [])
+    subset = subset[subset["category"].isin(selected_categories)]
     if only_unscored:
         subset = subset[subset["priority_score"].isna()]
     st.info(f"{len(subset)} ürün değerlendirilecek. Model: 3.1 Flash-Lite.")
-    if st.button("Onayla ve Puanla", type="primary", disabled=subset.empty, use_container_width=True):
-        st.session_state.score_job = (all_dates, only_unscored)
+    if st.button("Onayla ve Puanla", type="primary", disabled=subset.empty or not selected_categories, use_container_width=True):
+        st.session_state.score_job = (all_dates, only_unscored, selected_categories)
         st.rerun()
 
 @st.dialog("Puanlama Devam Ediyor", dismissible=False)
 def scoring_dialog():
-    all_dates, only_unscored = st.session_state.score_job
+    # Consume once before running: a rerun must not restart the same job.
+    job = st.session_state.score_job
+    st.session_state.score_job = None
+    if not job:
+        st.rerun()
+        return
+    all_dates, only_unscored, selected_categories = job
     progress = st.progress(0, text="Fiyatlar karşılaştırılıyor...")
     try:
-        scored, report = score_dataframe(st.session_state.df, st.session_state.day, all_dates, only_unscored, progress)
+        scored, report = score_dataframe(st.session_state.df, st.session_state.day, all_dates, only_unscored, progress, selected_categories)
         save_sheet(scored)
         refresh()
         # Confirm that Sheets actually returned the scores we just wrote.
@@ -651,7 +673,7 @@ if st.session_state.report and st.session_state.report["failed"]:
             st.rerun()
 
 markets = sorted(df["market"].dropna().unique().tolist()) if not df.empty else []
-left, right = st.columns([1.15, 1.25], vertical_alignment="center")
+left, right = st.columns([1, 1], vertical_alignment="center")
 with left:
     st.markdown('<span id="top-bar-marker" class="layout-marker"></span>', unsafe_allow_html=True)
     selected = st.selectbox("Market", [ALL] + markets, label_visibility="collapsed", disabled=not markets or st.session_state.liked_view)
@@ -660,7 +682,7 @@ with right:
     dates = sorted(nav["_date"].dropna().unique().tolist())
     prev = [d for d in dates if d < st.session_state.day]
     nxt = [d for d in dates if d > st.session_state.day]
-    c1, c2, c3 = st.columns([1, 3.2, 1], vertical_alignment="center")
+    c1, c2, c3 = st.columns([1, 3.2, 1], gap="small", vertical_alignment="center")
     with c1:
         if st.button("◀", disabled=not prev):
             st.session_state.day = prev[-1]; st.session_state.show_all = False; st.rerun()
