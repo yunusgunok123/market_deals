@@ -3,7 +3,6 @@ Run: streamlit run market_indirimleri.py
 """
 import hashlib
 import html
-import html
 import math
 import random
 import re
@@ -88,8 +87,8 @@ div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-mar
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) div[data-testid="stVerticalBlock"] {height:38px!important;min-height:38px!important;gap:0!important;justify-content:center!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) div[data-testid="stElementContainer"]:has(.date-pill) {height:38px!important;min-height:38px!important;margin:0!important;padding:0!important;display:flex!important;align-items:center!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) .date-pill {height:38px!important;min-height:38px!important;margin:0!important;vertical-align:middle!important}
-.deal-info-badges{display:flex;flex-wrap:wrap;gap:6px;margin:3px 0 9px}
-.deal-info-badge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;background:rgba(128,128,128,.14);border:1px solid rgba(128,128,128,.23);font-size:.77rem;line-height:1.4}
+.deal-info-badges{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:6px 0 12px;line-height:1.5;clear:both}
+.deal-info-badge{display:inline-flex;align-items:center;max-width:100%;overflow-wrap:anywhere;padding:4px 10px;border-radius:999px;background:rgba(128,128,128,.14);border:1px solid rgba(128,128,128,.23);font-size:.77rem;line-height:1.5;white-space:normal}
 </style>""", unsafe_allow_html=True)
 
 class Meta(BaseModel):
@@ -792,9 +791,9 @@ def render_rows(view):
                     f'<span class="deal-info-badge">{html.escape(str(v))}</span>'
                     for v in badge_values if str(v).strip()
                 )
-                st.markdown(f'<div class="deal-info-badges">{badges}</div>', unsafe_allow_html=True)
-                if r["category"] == "Et ve Balık":
-                    st.caption(meat_value_context(r))
+                # Show only compact product metadata. Detailed scoring instructions
+                # belong in the Gemini prompt, never in the product card.
+                st.html(f'<div class="deal-info-badges">{badges}</div>')
                 if str(r["score_reason_tr"]).strip():
                     st.info(r["score_reason_tr"])
                 else:
