@@ -3,6 +3,7 @@ Run: streamlit run market_indirimleri.py
 """
 import hashlib
 import html
+import html
 import math
 import random
 import re
@@ -87,6 +88,8 @@ div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-mar
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) div[data-testid="stVerticalBlock"] {height:38px!important;min-height:38px!important;gap:0!important;justify-content:center!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) div[data-testid="stElementContainer"]:has(.date-pill) {height:38px!important;min-height:38px!important;margin:0!important;padding:0!important;display:flex!important;align-items:center!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker):not(:has(#top-bar-marker)) .date-pill {height:38px!important;min-height:38px!important;margin:0!important;vertical-align:middle!important}
+.deal-info-badges{display:flex;flex-wrap:wrap;gap:6px;margin:3px 0 9px}
+.deal-info-badge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;background:rgba(128,128,128,.14);border:1px solid rgba(128,128,128,.23);font-size:.77rem;line-height:1.4}
 </style>""", unsafe_allow_html=True)
 
 class Meta(BaseModel):
@@ -223,6 +226,11 @@ def read_sheet():
     df["category"] = df["category"].map(norm_category)
     df = df[df["deal_price"].ge(MIN_PRICE)].reset_index(drop=True)
     df["_date"] = df["folder_date"].map(parse_date)
+    for idx, row in df.iterrows():
+        rule_reason = auto_filter(row)
+        if rule_reason and pd.notna(row["priority_score"]) and row["priority_score"] > 5:
+            df.at[idx, "priority_score"] = 5.0
+            df.at[idx, "score_reason_tr"] = rule_reason
     return df
 
 
@@ -379,8 +387,8 @@ def candidate_context(df, idx, limit=7):
 
 
 def auto_filter(row):
-    if bool(row["is_liked"]):
-        return None
+    # Price ceilings are hard rules, even for liked products.
+    # Favorites eggs/pickles remain exempt.
     name = (str(row["product_name_tr"]) + " " + str(row["original_name"])).lower()
     if re.search(r"turşu|tursu|augurk|pickle|cornichon|essiggurk|yumurta|eieren|\beier\b|\bei\b", name):
         return None
@@ -388,6 +396,8 @@ def auto_filter(row):
     price = float(row["deal_price"])
     unit_price, unit = normalized_unit_price(price, row["unit_size"], row["price_per_kg_or_l"])
     if cat == "Diğer":
+        if bool(row["is_liked"]):
+            return None
         if price < 15 and re.search(r"\b(tişört|shirt|broek|pantolon|jeans|kazak|trui|pullover|hoodie|mont|jas|jacke|sock|çorap|sokken|ayakkabı|schoen|schuh|ceket|elbise|jurk|kleid|sweater|fleece|underwear|ondergoed|boxer|pijama|pyjama)\b", name):
             return None
         return "Otomatik: gıda dışı"
@@ -399,14 +409,26 @@ def auto_filter(row):
         return "Otomatik: meyve/sebze €2/kg üzerinde"
     if cat == "Atıştırmalık ve İçecek" and unit == "L" and re.search(r"\b(kola|cola|pepsi|fanta|sprite|gazoz|soda|limonade|limonata|ice tea|ijsthee|eistee)\b", name) and unit_price > 0.5:
         return "Otomatik: içecek €0.50/L üzerinde"
-    if cat == "Süt Ürünleri ve Peynir" and unit == "L" and re.search(r"\b(süt|melk|milch|yoğurt|yoghurt|yogurt|joghurt|ayran|kefir)\b", name) and not re.search(r"peynir|kaas|käse|boter|butter|çikolata|chocola|schokolade|kokos|soja|haver|badem", name) and unit_price > 1:
-        return "Otomatik: süt/yoğurt €1/L üzerinde"
+    if cat == "Süt Ürünleri ve Peynir" and unit in ("kg", "L") and re.search(r"\b(süt|melk|milch|yoğurt|yoghurt|yogurt|joghurt|ayran|kefir)\b", name) and not re.search(r"peynir|kaas|käse|boter|butter|çikolata|chocola|schokolade|kokos|soja|haver|badem", name) and unit_price > 1:
+        return f"Otomatik: süt/yoğurt €1/{unit} üzerinde (€{unit_price:.2f}/{unit})"
     return None
 
-PREFERENCES = """You are evaluating NL/DE grocery flyer deals for a household. 1=bad, 10=excellent.
-Prioritize genuine cheap staples, eggs, pickles, chocolate, meat, fruits, vegetables. Pork target ~€6/kg, <€8/kg good; general meat <€10/kg; vegetables ideally <€1/kg, special produce up to €2/kg; potatoes only exceptional at <=€0.30/kg; cola <=€0.50/L; milk <=€1/L.
-Compare similar products across different supermarkets and earlier/future flyer weeks. Future offers matter: recommend waiting if a comparable item will be cheaper next week. Same product TYPE matters more than brand, but DO NOT compare pork to beef, premium cuts to minced meat, or unrelated varieties. Similarity hints are NOT proof of equivalence. Never claim a competitor is cheaper unless comparable type and unit price support it. If a cheaper comparable exists, name its market and €/kg or €/L in the Turkish reason. Favor liked product types only when unusually cheap. Reason max 10 Turkish words."""
-
+def meat_value_context(row) -> str:
+    """Assess overall value, not a bone/boneless classification."""
+    if row["category"] != "Et ve Balık":
+        return ""
+    unit_price, unit = normalized_unit_price(row["deal_price"], row["unit_size"], row["price_per_kg_or_l"])
+    price_info = f"€{unit_price:.2f}/kg" if unit == "kg" and unit_price is not None else "kg fiyatı bilinmiyor"
+    return (
+        f"Etin gerçek fiyat/kalite değeri: {price_info}. Ürünün hayvan türü, kesimi, "
+        "etikette belirtilen yağ oranı, et oranı, işlenme düzeyi, tazelik/kalite "
+        "ibareleri ve kullanılabilir miktarını birlikte değerlendir. "
+        "Aynı veya eşdeğer kalitedeki ürünlerin diğer market ve haftalardaki "
+        "fiyatlarıyla karşılaştır. Ucuz görünen ama düşük kaliteli ürüne yüksek "
+        "puan verme; pahalı ama kaliteli ürünü de sırf fiyatından cezalandırma. "
+        "Etikette bulunmayan kalite, yağ, fire veya verim yüzdelerini uydurma. "
+        "Asıl ölçüt: ödenen paranın karşılığında alınan gerçek et kalitesi ve değer."
+    )
 
 def score_dataframe(df, active, all_dates, only_unscored, progress, selected_categories=None):
     out = df.copy()
@@ -443,7 +465,7 @@ def score_dataframe(df, active, all_dates, only_unscored, progress, selected_cat
             text = []
             for i in part:
                 r = out.loc[i]
-                text.append(f"ID {i} | {r['market']} | {r['folder_date']} | {r['product_name_tr']} / {r['original_name']} | €{r['deal_price']:.2f} {r['unit_size']} | {unit_text(r)}\nCOMPARABLE CANDIDATES:\n{candidate_context(out, i)}")
+                text.append(f"ID {i} | {r['market']} | {r['folder_date']} | {r['product_name_tr']} / {r['original_name']} | €{r['deal_price']:.2f} {r['unit_size']} | {unit_text(r)}\nMEAT QUALITY/VALUE: {meat_value_context(r)}\nCOMPARABLE CANDIDATES:\n{candidate_context(out, i)}")
             prompt = PREFERENCES + "\nReturn exactly one score per ID.\n\n" + "\n\n".join(text)
             try:
                 result = call_ai(model, [prompt], Scores, 12000)
@@ -478,7 +500,12 @@ def score_dataframe(df, active, all_dates, only_unscored, progress, selected_cat
                 out.at[i, "score_reason_tr"] = reason
             failures.update(errors)
             progress.progress(n / len(groups), text=f"Puanlama: {n}/{len(groups)} grup; {len(failures)} hata")
-    # A previously scored row that fails keeps its existing score, but is still reported.
+    # Enforce hard thresholds after all model responses, including liked items.
+    for idx in eligible:
+        rule_reason = auto_filter(out.loc[idx])
+        if rule_reason and pd.notna(out.at[idx, "priority_score"]) and out.at[idx, "priority_score"] > 5:
+            out.at[idx, "priority_score"] = 5.0
+            out.at[idx, "score_reason_tr"] = rule_reason
     return out, {"ai": len(targets)-len(failures), "auto": auto, "failed": failures, "target": len(targets)}
 
 
@@ -753,10 +780,18 @@ def render_rows(view):
         with a:
             st.markdown('<span id="deal-row-marker" class="layout-marker"></span>', unsafe_allow_html=True)
             score = f"{int(r['priority_score'])}/10" if pd.notna(r["priority_score"]) else "—"
-            label = f"**{score}** | {r['product_name_tr']} | **€{r['deal_price']:.2f}** {r['unit_size']}"
+            unit_price_label = unit_text(r)
+            suffix = f" ({unit_price_label})" if unit_price_label else ""
+            label = f"**{score}** | {r['product_name_tr']} | **€{r['deal_price']:.2f}** {r['unit_size']}{suffix}"
             with st.expander(label):
-                st.caption(f"{r['original_name']} | {r['market']} | {r['folder_date']} | {r['category']}")
-                st.write(unit_text(r))
+                badge_values = [r["original_name"], r["market"], r["folder_date"], r["category"]]
+                badges = "".join(
+                    f'<span class="deal-info-badge">{html.escape(str(v))}</span>'
+                    for v in badge_values if str(v).strip()
+                )
+                st.markdown(f'<div class="deal-info-badges">{badges}</div>', unsafe_allow_html=True)
+                if r["category"] == "Et ve Balık":
+                    st.caption(meat_value_context(r))
                 if str(r["score_reason_tr"]).strip():
                     st.info(r["score_reason_tr"])
                 else:
