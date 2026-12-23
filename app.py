@@ -7,11 +7,12 @@ import math
 import random
 import re
 import time
+import threading
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 from difflib import SequenceMatcher
-from typing import Optional
+from typing import Optional, Literal
 
 import fitz
 import pandas as pd
@@ -29,8 +30,8 @@ COLS = ["market", "folder_date", "product_name_tr", "original_name", "category",
 MIN_PRICE = 0.10
 PARSE_WORKERS = 4
 SKIP_LAST_PAGES = 4  # Promotional/advertisement pages at the end of each flyer.
-SCORE_WORKERS = 4
-SCORE_BATCH = 24
+SCORE_WORKERS = 1
+SCORE_BATCH = 12
 MAX_ATTEMPTS = 3
 ALL = "Tüm Marketler"
 
@@ -103,6 +104,7 @@ class Deal(BaseModel):
     deal_price: float
     unit_size: str = ""
     price_per_kg_or_l: str = ""
+    price_role: Literal["total", "per_kg", "per_l", "unknown"] = "unknown"
 
 class Deals(BaseModel):
     deals: list[Deal]
@@ -250,9 +252,10 @@ def refresh():
     st.session_state.dirty = set()
 
 
-def call_ai(model, contents, schema, max_tokens=8192):
+def call_ai(model, contents, schema, max_tokens=8192, attempts=None):
     last = None
-    for attempt in range(MAX_ATTEMPTS):
+    attempt_limit = MAX_ATTEMPTS if attempts is None else attempts
+    for attempt in range(attempt_limit):
         try:
             cfg = types.GenerateContentConfig(response_mime_type="application/json", response_schema=schema, temperature=0.0, max_output_tokens=max_tokens,
                 thinking_config=types.ThinkingConfig(thinking_budget=0))
@@ -264,7 +267,7 @@ def call_ai(model, contents, schema, max_tokens=8192):
             last = e
             text = str(e).upper()
             transient = any(x in text for x in ("429", "500", "503", "504", "UNAVAILABLE", "TIMEOUT", "RESOURCE_EXHAUSTED", "MAX_TOKENS", "BOŞ MODEL"))
-            if not transient or attempt == MAX_ATTEMPTS - 1:
+            if not transient or attempt == attempt_limit - 1:
                 break
             time.sleep(min(12, 2 ** attempt * 2 + random.random()))
     raise last
@@ -291,8 +294,16 @@ def detect_meta(pdf, markets):
     return market_name(result.market), dt, n
 
 EXTRACT_PROMPT = """Read ALL actual paid supermarket offers on the supplied flyer page, including food and non-food.
-CRITICAL: Return only products with a clearly visible final CASH price of at least EUR 0.10. Never infer or invent a price.
+CRITICAL: Return only products with a clearly visible payable cash price OR an explicit per-kg/per-L sale price of at least EUR 0.10. Never infer or invent a price.
 Skip coupon-only, loyalty points, stamps, free with points, deposit/Pfand, zero-price rewards, 'gratis' without a payable offer, crossed-out regular prices, and items without explicit cash price.
+REASON ABOUT THE PRICE LABEL, not just nearby numbers. Classify price_role:
+- total: a cash price for the entire item/pack, e.g. €2.99 for 500g.
+- per_kg: the visible € amount is a per-kilogram price, e.g. €6.99/kg on variable-weight meat.
+- per_l: the visible € amount is a per-litre price.
+- unknown: you cannot establish what the displayed number pays for; OMIT this item.
+If price_role is per_kg or per_l, put that amount in deal_price and in price_per_kg_or_l,
+and leave unit_size empty unless a separately priced fixed pack is clearly offered.
+NEVER turn a per-kg label into a total pack price by multiplying an approximate weight.
 For multi-buy offers record TOTAL paid amount and TOTAL quantity (2 voor €5 for 500g packs => 5.00, 2x500g).
 1+1 gratis: only if a clear paid cash price is printed; total quantity 2x.
 Extract the exact Dutch/German original name, short Turkish translation, and category.
@@ -333,17 +344,31 @@ def extract_pdf(pdf, progress):
                 failures.append(f"Sayfa {i+1}: {err}")
             progress.progress(n / len(pages), text=f"PDF: {n}/{len(pages)} sayfa tamamlandı")
     rows = []
+    seen_offers = set()
     for i in sorted(results):
         for item in results[i]:
             d = item.model_dump()
+            role = d.pop("price_role", "unknown")
+            if role == "unknown":
+                continue
             price = price_number(d["deal_price"])
             if price is None or price < MIN_PRICE or not str(d["product_name_tr"]).strip():
                 continue
             d["deal_price"] = round(price, 2)
+            if role in ("per_kg", "per_l"):
+                unit = "kg" if role == "per_kg" else "L"
+                d["price_per_kg_or_l"] = f"€{price:.2f}/{unit}"
+                d["unit_size"] = ""
+            d = reconcile_unit_claim(d)
             d["category"] = norm_category(d["category"])
             val, unit = normalized_unit_price(price, d["unit_size"], d["price_per_kg_or_l"])
             d["price_per_kg_or_l"] = f"€{val:.2f}/{unit}" if val is not None else ""
             d["source_page"] = i + 1  # PDF page number from PyMuPDF, not Gemini.
+            offer_key = (i, str(d["original_name"]).strip().casefold(),
+                         d["deal_price"], d["unit_size"])
+            if offer_key in seen_offers:
+                continue
+            seen_offers.add(offer_key)
             rows.append(d)
     return rows, failures
 
@@ -359,6 +384,8 @@ STOPWORDS = {"de", "het", "een", "der", "die", "das", "und", "mit", "van", "voor
 
 
 def tokens(s):
+    s = re.sub(r"half[- ]om[- ]half|half[- ]and[- ]half", "gemengd", str(s), flags=re.I)
+    s = re.sub(r"yar[ıi] dana yar[ıi] domuz|yar[ıi] yar[ıi]ya", "karışık", s, flags=re.I)
     s = unicodedata.normalize("NFKC", str(s).lower()).replace("ß", "ss")
     s = re.sub(r"\d+(?:[.,]\d+)?\s*(?:kg|g|ml|cl|l)\b", " ", s)
     raw = re.findall(r"[^\W\d_]+", s, flags=re.UNICODE)
@@ -374,7 +401,62 @@ def product_similarity(a, b):
     return 0.7 * overlap + 0.3 * fuzzy
 
 
-def candidate_context(df, idx, limit=7):
+def product_family(row):
+    """Stable product type for batching; competitors are still sought globally."""
+    cat = str(row["category"])
+    text = (str(row["product_name_tr"]) + " " + str(row["original_name"])).lower()
+    families = {
+        "Et ve Balık": [
+            ("Domuz eti", r"domuz|varken|schwein|pork|schweine|speklap|buikspek|karbonad"),
+            ("Dana ve sığır eti", r"dana|sığır|rund|rind|beef|kalb|biefstuk"),
+            ("Tavuk", r"tavuk|kip|hähnchen|huhn|chicken|poulet"),
+            ("Hindi", r"hindi|pute|puten|truthahn|turkey"),
+            ("Balık", r"balık|vis|fisch|fish|zalm|lachs|tonijn|thunfisch|kabeljauw"),
+            ("Kuzu", r"kuzu|lamm|lamvlees|lamb"),
+        ],
+        "Meyve ve Sebze": [
+            ("Patates", r"patates|aardappel|kartoffel"),
+            ("Domates", r"domates|tomat"),
+            ("Elma", r"elma|appel|apfel"),
+            ("Muz", r"muz|banaan|banane"),
+            ("Salatalık", r"salatalık|komkommer|gurke"),
+            ("Narenciye", r"mandarin|portakal|orange|sinaasappel|citroen|limon"),
+            ("Üzüm", r"üzüm|druif|traube"),
+            ("Biber", r"biber|paprika"),
+        ],
+        "Süt Ürünleri ve Peynir": [
+            ("Yoğurt", r"yoğurt|yoghurt|joghurt|yogurt|skyr|kwark"),
+            ("Süt", r"süt|melk|milch"),
+            ("Peynir", r"peynir|kaas|käse|cheese"),
+            ("Yumurta", r"yumurta|eieren|\beier\b|\bei\b"),
+            ("Tereyağı", r"tereyağ|boter|butter"),
+        ],
+        "Atıştırmalık ve İçecek": [
+            ("Kola ve gazlı içecek", r"cola|kola|pepsi|fanta|sprite|gazoz|limonade"),
+            ("Çikolata", r"çikolata|chocol|schokol"),
+            ("Cips", r"cips|chips|crisps"),
+            ("Kahve", r"kahve|koffie|kaffee"),
+            ("Meyve suyu", r"meyve suyu|sap|saft|juice"),
+        ],
+        "Diğer Gıda": [
+            ("Turşu", r"turşu|tursu|augurk|pickle|cornichon"),
+            ("Yumurta", r"yumurta|eieren|\beier\b|\bei\b"),
+            ("Makarna", r"makarna|pasta|nudel|spaghetti"),
+            ("Pirinç", r"pirinç|rijst|reis"),
+            ("Ekmek", r"ekmek|brood|brot"),
+        ],
+    }
+    for label, pattern in families.get(cat, []):
+        if re.search(pattern, text, re.IGNORECASE):
+            return label
+    return {"Et ve Balık": "Diğer et ve deniz ürünleri",
+            "Meyve ve Sebze": "Diğer meyve ve sebze",
+            "Süt Ürünleri ve Peynir": "Diğer süt ürünleri",
+            "Atıştırmalık ve İçecek": "Diğer atıştırmalık ve içecek",
+            "Diğer Gıda": "Diğer gıda", "Diğer": "Gıda dışı"}.get(cat, "Diğer")
+
+
+def candidate_context(df, idx, limit=12):
     row = df.loc[idx]
     price, unit = normalized_unit_price(row["deal_price"], row["unit_size"], row["price_per_kg_or_l"])
     if price is None or unit not in ("kg", "L"):
@@ -402,6 +484,104 @@ def candidate_context(df, idx, limit=7):
         lines.append(f"{other['market']} | {dt} ({direction}) | {other['product_name_tr']} / {other['original_name']} | €{p2:.2f}/{unit} | benzerlik {sim:.2f}")
     return "\n".join(lines) if lines else "Karşılaştırılabilir benzer ürün bulunamadı."
 
+
+
+# Hybrid scoring: deterministic when evidence is strong, Gemini otherwise.
+# Targets are user preferences, not claimed real-world market averages.
+PRICE_TARGETS = {
+    "Patates": (0.30, "kg"),
+    "Domuz eti": (6.00, "kg"),
+    "Dana ve sığır eti": (10.00, "kg"),
+    "Tavuk": (8.00, "kg"),
+    "Hindi": (8.00, "kg"),
+    "Süt": (1.00, "L"),
+    "Yoğurt": (1.00, "L"),
+    "Kola": (0.50, "L"),
+}
+
+
+def robust_peers(df, idx):
+    """Only same-family, same-unit, close-name peers; never compare meat cuts blindly."""
+    row = df.loc[idx]
+    family = product_family(row)
+    price, unit = normalized_unit_price(row["deal_price"], row["unit_size"], row["price_per_kg_or_l"])
+    if price is None:
+        return []
+    result = []
+    candidates = df[df["_family"].eq(family)] if "_family" in df else df
+    for j, other in candidates.iterrows():
+        if j == idx or ("_family" not in df and product_family(other) != family):
+            continue
+        if "_unit_price" in df:
+            other_price, other_unit = other["_unit_price"], other["_unit_kind"]
+        else:
+            other_price, other_unit = normalized_unit_price(other["deal_price"], other["unit_size"], other["price_per_kg_or_l"])
+        if other_price is None or other_unit != unit:
+            continue
+        similarity = product_similarity(row, other)
+        # Meat needs cut-level equivalence, not merely both being pork/beef.
+        threshold = 0.87 if row["category"] == "Et ve Balık" else 0.78
+        if similarity < threshold:
+            continue
+        result.append((other_price, other["market"], similarity))
+    return result
+
+
+def deterministic_score(df, idx):
+    """Return score/reason only for unambiguous, high-confidence cases."""
+    row = df.loc[idx]
+    family = product_family(row)
+    price, unit = normalized_unit_price(row["deal_price"], row["unit_size"], row["price_per_kg_or_l"])
+    if price is None:
+        return None
+    peers = robust_peers(df, idx)
+    # A direct cheaper comparable offer is strong evidence, provided the
+    # comparable product is sufficiently similar (especially meat cuts).
+    cheaper = [(p, market) for p, market, _ in peers if p <= price * 0.75]
+    if cheaper:
+        best, market = min(cheaper)
+        return 3, f"{market}: €{best:.2f}/{unit}, burada pahalı."
+    # Do not automatically reward meat or specialty products: fat, bone,
+    # origin, cut and quality require judgment beyond a price ratio.
+    if row["category"] == "Et ve Balık":
+        return None
+    target = PRICE_TARGETS.get(family)
+    if not target or target[1] != unit:
+        return None
+    ideal = target[0]
+    # Clear, conservative extremes; middle band stays with Gemini.
+    if price <= ideal * 0.75:
+        if len(peers) >= 2:
+            median = float(pd.Series([p for p, _, _ in peers]).median())
+            if price <= median * 0.75:
+                return 9, f"€{price:.2f}/{unit}; benzer tekliflerden belirgin ucuz."
+        # No comparison history yet: only very strong absolute bargains.
+        if price <= ideal * 0.55:
+            return 8, f"€{price:.2f}/{unit}; hedef fiyatın çok altında."
+    if price >= ideal * 1.8 and len(peers) >= 2:
+        median = float(pd.Series([p for p, _, _ in peers]).median())
+        if price >= median * 1.3:
+            return 3, f"€{price:.2f}/{unit}; benzer ürünlerden pahalı."
+    return None
+
+
+def reconcile_unit_claim(deal):
+    """Keep printed per-unit price, but drop a contradictory inferred pack size.
+
+    E.g. €6.99/kg printed next to 3kg and €6.99 is NOT €2.33/kg.
+    Printed labels and totals may describe variable-weight products.
+    """
+    printed = str(deal.get("price_per_kg_or_l", ""))
+    size = str(deal.get("unit_size", ""))
+    if not printed or not size:
+        return deal
+    printed_price, printed_unit = normalized_unit_price(deal["deal_price"], "", printed)
+    computed_price, computed_unit = normalized_unit_price(deal["deal_price"], size, "")
+    if (printed_price is not None and computed_price is not None
+            and printed_unit == computed_unit
+            and abs(printed_price - computed_price) > max(0.10, 0.08 * printed_price)):
+        deal["unit_size"] = ""  # Do not invent the total pack price/weight.
+    return deal
 
 def auto_filter(row):
     # Price ceilings are hard rules, even for liked products.
@@ -448,85 +628,6 @@ def meat_value_context(row) -> str:
     )
 
 PREFERENCES = 'You are evaluating NL/DE grocery flyer deals for a household. 1=bad, 10=excellent.\nPrioritize genuine cheap staples, eggs, pickles, chocolate, meat, fruits, vegetables. Pork target ~€6/kg, <€8/kg good; general meat <€10/kg; vegetables ideally <€1/kg, special produce up to €2/kg; potatoes only exceptional at <=€0.30/kg; cola <=€0.50/L; milk <=€1/L.\nCompare similar products across different supermarkets and earlier/future flyer weeks. Future offers matter: recommend waiting if a comparable item will be cheaper next week. Same product TYPE matters more than brand, but DO NOT compare pork to beef, premium cuts to minced meat, or unrelated varieties. Similarity hints are NOT proof of equivalence. Never claim a competitor is cheaper unless comparable type and unit price support it. If a cheaper comparable exists, name its market and €/kg or €/L in the Turkish reason. Favor liked product types only when unusually cheap. Reason max 10 Turkish words.\nFor meat, assess actual quality-for-money, cut quality, declared fat/meat content, processing, freshness indications, and comparable offers. Do not classify by bone status or invent composition percentages.\n'
-
-
-def score_dataframe(df, active, all_dates, only_unscored, progress, selected_categories=None):
-    out = df.copy()
-    if not all_dates:
-        start, end = active - timedelta(days=14), active + timedelta(days=13)
-        eligible = out.index[out["_date"].apply(lambda d: d is not None and start <= d <= end)].tolist()
-    else:
-        eligible = out.index.tolist()
-    if selected_categories is not None:
-        eligible = [i for i in eligible if out.at[i, "category"] in selected_categories]
-    if only_unscored:
-        eligible = [i for i in eligible if pd.isna(out.at[i, "priority_score"])]
-    auto, targets = 0, []
-    for i in eligible:
-        reason = auto_filter(out.loc[i])
-        if reason:
-            out.at[i, "priority_score"] = 5
-            out.at[i, "score_reason_tr"] = reason
-            auto += 1
-        else:
-            targets.append(i)
-    # Product families stay together where possible, while global per-row comparisons are included.
-    groups = []
-    for cat in CATEGORIES[1:]:
-        cat_ids = [i for i in targets if out.at[i, "category"] == cat]
-        cat_ids.sort(key=lambda i: " ".join(sorted(tokens(out.at[i, "product_name_tr"]))))
-        groups.extend((cat, cat_ids[k:k+SCORE_BATCH]) for k in range(0, len(cat_ids), SCORE_BATCH))
-    def worker(cat, ids):
-        model = STRONG if cat in ("Et ve Balık", "Meyve ve Sebze") else LITE
-        successes, errors = {}, {}
-        def recurse(part):
-            if not part:
-                return
-            text = []
-            for i in part:
-                r = out.loc[i]
-                text.append(f"ID {i} | {r['market']} | {r['folder_date']} | {r['product_name_tr']} / {r['original_name']} | €{r['deal_price']:.2f} {r['unit_size']} | {unit_text(r)}\nMEAT QUALITY/VALUE: {meat_value_context(r)}\nCOMPARABLE CANDIDATES:\n{candidate_context(out, i)}")
-            prompt = PREFERENCES + "\nReturn exactly one score per ID.\n\n" + "\n\n".join(text)
-            try:
-                result = call_ai(model, [prompt], Scores, 12000)
-                expected = set(part)
-                for s in result.scores:
-                    if s.row_index in expected:
-                        successes[s.row_index] = (s.priority_score, s.score_reason_tr.strip())
-                missing = [i for i in part if i not in successes]
-                if missing:
-                    if len(missing) == len(part) and len(part) > 1:
-                        mid = len(part)//2
-                        recurse(part[:mid]); recurse(part[mid:])
-                    elif len(missing) < len(part):
-                        recurse(missing)
-                    else:
-                        errors[part[0]] = "Model ürüne puan döndürmedi"
-            except Exception as e:
-                if len(part) > 1:
-                    mid = len(part)//2
-                    recurse(part[:mid]); recurse(part[mid:])
-                else:
-                    errors[part[0]] = str(e)[:100]
-        recurse(ids)
-        return successes, errors
-    failures = {}
-    with ThreadPoolExecutor(max_workers=min(SCORE_WORKERS, max(1, len(groups)))) as pool:
-        futures = [pool.submit(worker, cat, ids) for cat, ids in groups]
-        for n, fut in enumerate(as_completed(futures), 1):
-            scored, errors = fut.result()
-            for i, (score, reason) in scored.items():
-                out.at[i, "priority_score"] = score
-                out.at[i, "score_reason_tr"] = reason
-            failures.update(errors)
-            progress.progress(n / len(groups), text=f"Puanlama: {n}/{len(groups)} grup; {len(failures)} hata")
-    # Enforce hard thresholds after all model responses, including liked items.
-    for idx in eligible:
-        rule_reason = auto_filter(out.loc[idx])
-        if rule_reason and pd.notna(out.at[idx, "priority_score"]) and out.at[idx, "priority_score"] > 5:
-            out.at[idx, "priority_score"] = 5.0
-            out.at[idx, "score_reason_tr"] = rule_reason
-    return out, {"ai": len(targets)-len(failures), "auto": auto, "failed": failures, "target": len(targets)}
 
 
 def active_view(df, market, day):
@@ -659,39 +760,186 @@ def score_dialog():
     subset = subset[subset["category"].isin(selected_categories)]
     if only_unscored:
         subset = subset[subset["priority_score"].isna()]
-    st.info(f"{len(subset)} ürün değerlendirilecek. Model: 3.1 Flash-Lite.")
+    st.info(f"{len(subset)} ürün değerlendirilecek. Python birim fiyat kontrolleri + Gemini değerlendirmesi (alt grup yok).")
     if st.button("Onayla ve Puanla", type="primary", disabled=subset.empty or not selected_categories, use_container_width=True):
         st.session_state.score_job = (all_dates, only_unscored, selected_categories)
         st.rerun()
 
+def score_dataframe_live(df, active, all_dates, only_unscored, selected_categories, task):
+    """One global offer pool. API batches are transport only, not product families."""
+    out = df.copy()
+    if all_dates:
+        eligible = out.index.tolist()
+    else:
+        start, end = active - timedelta(days=14), active + timedelta(days=13)
+        eligible = out.index[out["_date"].apply(
+            lambda d: d is not None and start <= d <= end)].tolist()
+    eligible = [i for i in eligible if out.at[i, "category"] in selected_categories]
+    if only_unscored:
+        eligible = [i for i in eligible if pd.isna(out.at[i, "priority_score"])]
+    targets = []
+    automatic = 0
+    for i in eligible:
+        rule = auto_filter(out.loc[i])
+        if rule:
+            out.at[i, "priority_score"] = 5
+            out.at[i, "score_reason_tr"] = rule
+            automatic += 1
+        else:
+            targets.append(i)
+    # Small API batches avoid huge responses. No family/subgroup partitioning.
+    groups = [targets[start:start + SCORE_BATCH]
+              for start in range(0, len(targets), SCORE_BATCH)]
+
+    def publish(**updates):
+        with task["lock"]:
+            task["status"].update(updates)
+
+    skipped = {}
+    for group_no, ids in enumerate(groups, 1):
+        task["skip"].clear()
+        attempts = 0
+        while True:
+            remaining = [i for i in ids if pd.isna(out.at[i, "priority_score"])]
+            if not remaining:
+                break
+            if task["skip"].is_set():
+                for i in remaining:
+                    skipped[i] = "Kullanıcı bu API grubunu atladı"
+                break
+            attempts += 1
+            names = ", ".join(str(out.at[i, "product_name_tr"]) for i in remaining[:3])
+            if len(remaining) > 3:
+                names += f" (+{len(remaining) - 3})"
+            publish(category="Karışık ürünler", family="", group=group_no,
+                    total=len(groups), subgroup="", products=names,
+                    attempt=attempts, error="", wait=0, done=group_no-1,
+                    skipped=len(skipped))
+            lines = []
+            for i in remaining:
+                r = out.loc[i]
+                lines.append(
+                    f"ID {i} | {r['category']} | {r['market']} | {r['folder_date']} | "
+                    f"{r['product_name_tr']} / {r['original_name']} | "
+                    f"€{r['deal_price']:.2f} {r['unit_size']} | {unit_text(r)}\n"
+                    f"MEAT QUALITY/VALUE: {meat_value_context(r)}\n"
+                    f"GLOBAL COMPARABLE OFFERS:\n{candidate_context(out, i)}"
+                )
+            prompt = (PREFERENCES +
+                "\nAll product types can appear in this request. Do NOT assume items "
+                "are equivalent merely because they share a category or ingredient. "
+                "For example half-beef-half-pork minced meat must be compared with "
+                "mixed minced meat, not pure beef or pure pork. "
+                "Treat different cuts, bones, fat, processing and multi-product "
+                "ranges separately. Global comparison candidates come from all "
+                "markets and weeks, not only this API batch. "
+                "Return exactly one score per ID.\n\n" + "\n\n".join(lines))
+            try:
+                result = call_ai(STRONG, [prompt], Scores, 8192, attempts=1)
+                returned = set()
+                for score in result.scores:
+                    if score.row_index in remaining and score.row_index not in returned:
+                        out.at[score.row_index, "priority_score"] = score.priority_score
+                        out.at[score.row_index, "score_reason_tr"] = score.score_reason_tr.strip()
+                        returned.add(score.row_index)
+                if len(returned) != len(remaining):
+                    raise ValueError(f"Model {len(remaining)-len(returned)} ürüne puan döndürmedi")
+            except Exception as exc:
+                reason = f"{type(exc).__name__}: {str(exc)[:250]}"
+                upper = reason.upper()
+                if "429" in upper or "RESOURCE_EXHAUSTED" in upper:
+                    delay = min(60, 10 * (2 ** min(attempts-1, 3)))
+                elif any(x in upper for x in ("503", "504", "UNAVAILABLE", "TIMEOUT", "DEADLINE")):
+                    delay = 5
+                else:
+                    delay = 2
+                publish(error=reason, wait=delay)
+                task["skip"].wait(delay)
+        publish(done=group_no, error="", wait=0, skipped=len(skipped))
+    for i in eligible:
+        rule = auto_filter(out.loc[i])
+        if rule and pd.notna(out.at[i, "priority_score"]) and out.at[i, "priority_score"] > 5:
+            out.at[i, "priority_score"] = 5
+            out.at[i, "score_reason_tr"] = rule
+    return out, {"ai": len(targets)-len(skipped), "auto": automatic,
+                 "failed": skipped, "target": len(targets)}
+
+
+def launch_score_task(job):
+    all_dates, only_unscored, selected_categories = job
+    task = {"lock": threading.Lock(), "skip": threading.Event(),
+            "finished": threading.Event(), "result": None, "exception": None,
+            "status": {"category": "Hazırlanıyor", "family": "", "group": 0,
+                       "total": 0, "subgroup": "", "products": "", "attempt": 0,
+                       "error": "", "wait": 0, "done": 0, "skipped": 0}}
+    snapshot = st.session_state.df.copy()
+    day = st.session_state.day
+
+    def run():
+        try:
+            task["result"] = score_dataframe_live(snapshot, day, all_dates,
+                    only_unscored, set(selected_categories), task)
+        except Exception as exc:
+            task["exception"] = f"{type(exc).__name__}: {exc}"
+        finally:
+            task["finished"].set()
+
+    task["thread"] = threading.Thread(target=run, daemon=True, name="market-score")
+    task["thread"].start()
+    return task
+
+
+@st.fragment(run_every="1s")
+def score_monitor():
+    task = st.session_state.score_active
+    with task["lock"]:
+        status = task["status"].copy()
+    if not task["finished"].is_set():
+        st.progress(status["done"] / max(1, status["total"]),
+                    text=f"API grubu {status['group']}/{status['total']} | Deneme {status['attempt']}")
+        if status["products"]:
+            st.caption(f"Bu gruptaki ürünler: {status['products']}")
+        if status["error"]:
+            st.warning(f"Son hata: {status['error']} | Sonraki deneme: {status['wait']} sn")
+        st.caption(f"Atlanan ürün: {status['skipped']}. Başarısız gruplar kullanıcı atlayana kadar tekrar denenir.")
+        if st.button("⏭️ Bu grubu atla", use_container_width=True):
+            task["skip"].set()
+            st.info("Atlama istendi; mevcut API çağrısı tamamlanınca sonraki gruba geçilecek.")
+        return
+    if task["exception"]:
+        st.error(task["exception"])
+        if st.button("Kapat"):
+            st.session_state.score_active = None
+            st.rerun()
+        return
+    if not task.get("saved"):
+        try:
+            scored, report = task["result"]
+            save_sheet(scored)
+            refresh()
+            st.session_state.report = report
+            task["saved"] = True
+        except Exception as exc:
+            st.error(f"Google Sheets kaydedilemedi: {exc}")
+            if st.button("Kaydetmeyi yeniden dene"):
+                st.rerun()
+            return
+    report = task["result"][1]
+    st.success(f"Tamamlandı: {report['ai']} AI, {report['auto']} otomatik, "
+               f"{len(report['failed'])} kullanıcı tarafından atlandı.")
+    if st.button("Kapat", type="primary"):
+        st.session_state.score_active = None
+        st.rerun()
+
+
 @st.dialog("Puanlama Devam Ediyor", dismissible=False)
 def scoring_dialog():
-    # Consume once before running: a rerun must not restart the same job.
-    job = st.session_state.score_job
-    st.session_state.score_job = None
-    if not job:
-        st.rerun()
-        return
-    all_dates, only_unscored, selected_categories = job
-    progress = st.progress(0, text="Fiyatlar karşılaştırılıyor...")
-    try:
-        scored, report = score_dataframe(st.session_state.df, st.session_state.day, all_dates, only_unscored, progress, selected_categories)
-        save_sheet(scored)
-        refresh()
-        # Confirm that Sheets actually returned the scores we just wrote.
-        expected_scores = scored["priority_score"].notna().sum()
-        observed_scores = st.session_state.df["priority_score"].notna().sum()
-        if observed_scores < expected_scores:
-            raise RuntimeError(f"Kaydedilen puanlar Google Sheets'ten geri okunamadı ({observed_scores}/{expected_scores}).")
-        st.session_state.report = report
+    if st.session_state.get("score_job") and not st.session_state.get("score_active"):
+        st.session_state.score_active = launch_score_task(st.session_state.score_job)
         st.session_state.score_job = None
-        st.session_state.toast = f"{report['ai']} AI + {report['auto']} otomatik puanlandı. {len(report['failed'])} başarısız."
-        st.rerun()
-    except Exception as e:
-        st.session_state.score_job = None
-        st.error(str(e))
-        if st.button("Kapat"):
-            st.rerun()
+    if st.session_state.get("score_active"):
+        score_monitor()
+
 
 @st.dialog("Broşür Yönetimi & Kurallar")
 def manage_dialog():
@@ -719,13 +967,13 @@ def manage_dialog():
         st.markdown(f"""
 - **PDF okuma:** `{LITE}`; **puanlama:** `{LITE}`.
 - **Thinking:** `thinking_budget=0` (istek yapılandırması).
-- **Eşzamanlı PDF sayfası:** `{PARSE_WORKERS}`; **puanlama grubu:** `{SCORE_WORKERS}`.
+- **Eşzamanlı PDF sayfası:** `{PARSE_WORKERS}`; **puanlama iş parçacığı:** `{SCORE_WORKERS}`.
 - **PDF sayfa filtresi:** Son `{SKIP_LAST_PAGES}` sayfa her zaman atlanır.
-- **Puanlama grup büyüklüğü:** `{SCORE_BATCH}`; **API denemesi:** en fazla `{MAX_ATTEMPTS}`.
+- **Puanlama grup büyüklüğü:** `{SCORE_BATCH}`; **PDF API denemesi:** en fazla `{MAX_ATTEMPTS}`; **puanlama:** kullanıcı atlayana kadar sınırsız tekrar.
 - **Tek API isteği zaman aşımı:** `45 saniye`.
 - **Minimum kabul edilen ürün fiyatı:** `€{MIN_PRICE:.2f}`. Altındaki fiyatlar kaydedilmez.
 - **Puanlama kapsamı:** seçilen kategoriler, aktif tarih ±14/13 gün veya tüm broşürler.
-- **Başarısız puanlar:** yeniden denenir; çözülemeyenler raporlanır.
+- **Başarısız puanlar:** kullanıcı grubu atlayana kadar tekrar denenir.
 """)
         st.markdown("### Otomatik ön filtre: 5/10")
         st.markdown("""
@@ -744,7 +992,7 @@ def manage_dialog():
         st.markdown("### Kategori seçenekleri")
         st.write(", ".join(CATEGORIES[1:]))
 
-if st.session_state.report and st.session_state.report["failed"]:
+if st.session_state.report and st.session_state.report["failed"] and not st.session_state.get("score_active"):
     with st.expander(f"⚠️ {len(st.session_state.report['failed'])} ürün puanlanamadı", expanded=True):
         for i, err in list(st.session_state.report["failed"].items())[:40]:
             st.write(f"{df.at[i, 'product_name_tr'] if i in df.index else i}: {err}")
@@ -802,8 +1050,16 @@ def render_rows(view):
             st.markdown('<span id="deal-row-marker" class="layout-marker"></span>', unsafe_allow_html=True)
             score = f"{int(r['priority_score'])}/10" if pd.notna(r["priority_score"]) else "—"
             unit_price_label = unit_text(r)
-            suffix = f" ({unit_price_label})" if unit_price_label else ""
-            label = f"**{score}** | {r['product_name_tr']} | **€{r['deal_price']:.2f}** {r['unit_size']}{suffix}"
+            is_unit_only = (not str(r["unit_size"]).strip() and unit_price_label
+                            and abs(float(r["deal_price"]) - float(
+                                normalized_unit_price(r["deal_price"], "", r["price_per_kg_or_l"])[0] or 0)) < 0.01)
+            if is_unit_only:
+                price_display = f"**{unit_price_label}**"
+                suffix = ""
+            else:
+                price_display = f"**€{r['deal_price']:.2f}** {r['unit_size']}"
+                suffix = f" ({unit_price_label})" if unit_price_label else ""
+            label = f"**{score}** | {r['product_name_tr']} | {price_display}{suffix}"
             with st.expander(label):
                 badge_values = [r["original_name"], r["market"], r["folder_date"], r["category"]]
                 # Show source page only for products actually extracted from a PDF.
@@ -914,5 +1170,5 @@ with buttons[k+3]:
 # Processing dialogs are called in a separate full rerun so the confirmation widgets disappear.
 if st.session_state.get("upload_job") and st.session_state.upload_stage == 2:
     processing_dialog()
-elif st.session_state.get("score_job"):
+elif st.session_state.get("score_job") or st.session_state.get("score_active"):
     scoring_dialog()
