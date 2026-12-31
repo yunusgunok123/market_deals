@@ -1070,6 +1070,20 @@ def product_photo(original_name, market):
         return (None, search_url, f"Google bağlantı hatası: {type(e).__name__}")
 
 
+def google_html_debug(original_name, market):
+    """Fetch one raw Google response for diagnosis; never download product images."""
+    query = f"{original_name} {market}".strip()
+    url = "https://www.google.com/search?" + urllib.parse.urlencode({"q": query, "udm": "2"})
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept-Language": "nl-NL,nl;q=0.9,en-US;q=0.8,en;q=0.7"})
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            return response.read(1800000)
+    except Exception as exc:
+        return f"Google request failed: {type(exc).__name__}: {exc}".encode()
+
+
 def render_rows(view):
     if view.empty:
         st.info("Bu filtrede ürün yok.")
@@ -1110,6 +1124,11 @@ def render_rows(view):
                     st.caption(f"[Arama kaynağı: {photo[2]}]({photo[1]}) · Temsili ürün fotoğrafı")
                 elif photo:
                     st.caption(f"Görsel alınamadı: {photo[2]} · [Google'da aç]({photo[1]})")
+                    if st.button("🔎 Google HTML tanılama", key=f"html_diag_{i}"):
+                        st.session_state[f"html_data_{i}"] = google_html_debug(str(r["original_name"]), str(r["market"]))
+                    if f"html_data_{i}" in st.session_state:
+                        st.download_button("Google HTML dosyasını indir", data=st.session_state[f"html_data_{i}"],
+                                           file_name="google_images_debug.html", mime="text/html", key=f"html_download_{i}")
         with b:
             stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
             if f"stars_{i}" not in st.session_state:
