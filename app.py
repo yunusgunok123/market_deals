@@ -66,34 +66,27 @@ div[data-testid="stHorizontalBlock"]:has(.date-pill) div[data-testid="stElementC
 div[data-testid="stHorizontalBlock"]:has(.date-pill) div[data-testid="stMarkdownContainer"] p{margin:0!important}
 @media(max-width:600px){div[data-testid="stHorizontalBlock"]:has(#date-row-marker)>div:last-child{flex-basis:195px!important;max-width:195px!important}}
 
-/* Match the product header: 46px, same dark surface, subtle outline. */
-div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stVerticalBlockBorderWrapper"]{
-  background:rgba(128,128,128,.05)!important;
-  border:1px solid rgba(128,128,128,.22)!important;
-  border-radius:12px!important;
-  padding:0!important;
+/* Directly frame the star widget, avoiding Streamlit container padding. */
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stElementContainer"]:has([data-testid="stFeedback"]){
+  height:46px!important;
   min-height:46px!important;
+  max-height:46px!important;
   box-sizing:border-box!important;
-}
-div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stVerticalBlockBorderWrapper"] [data-testid="stVerticalBlock"]{
-  padding:0 5px!important;
-  margin:0!important;
-  gap:0!important;
-  min-height:44px!important;
-  justify-content:center!important;
-}
-div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stFeedback"]{
-  margin:0!important;
-  padding:0!important;
-  min-height:42px!important;
+  border:1px solid rgba(128,128,128,.22)!important;
+  background:rgba(128,128,128,.05)!important;
+  border-radius:12px!important;
   display:flex!important;
   align-items:center!important;
   justify-content:center!important;
+  padding:0 4px!important;
+  margin:0!important;
 }
-div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stFeedback"] button{
-  padding:0 2px!important;
-  min-height:32px!important;
-  height:32px!important;
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stFeedback"]{
+  display:flex!important;
+  align-items:center!important;
+  justify-content:center!important;
+  margin:0!important;
+  padding:0!important;
 }
 </style>''', unsafe_allow_html=True)
 
@@ -998,39 +991,56 @@ def select_product_image(candidates, original, turkish):
     return None
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@st.cache_data(ttl=21600, show_spinner=False)
 def product_photo(original_name, turkish_name):
-    """Display a matching image, or no image when Bing results are unrelated."""
+    """Search Bing and download an actual image, not a fragile hotlinked URL."""
+    from html.parser import HTMLParser
+
+    class BingImages(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.items = []
+        def handle_starttag(self, tag, attrs):
+            if tag != "a":
+                return
+            attributes = dict(attrs)
+            if "iusc" in attributes.get("class", "").split() and attributes.get("m"):
+                try:
+                    self.items.append(json.loads(attributes["m"]))
+                except (ValueError, TypeError):
+                    pass
+
     query = str(original_name).strip()[:110]
     if len(query) < 3:
         return None
-    # Search the FULL original Dutch/German name, not just its first word.
-    search_text = f"{query} {image_category_terms(query, turkish_name)[0]} food grocery supermarket"
-    search_url = "https://www.bing.com/images/async?" + urllib.parse.urlencode(
-        {"q": search_text, "mmasync": "1", "first": 1, "count": 35})
-    try:
-        req = urllib.request.Request(search_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=4) as response:
-            page = response.read(900000).decode("utf-8", "replace")
-        # Bing metadata includes image titles needed to avoid unrelated pictures.
-        from html.parser import HTMLParser
-        class ImageLinks(HTMLParser):
-            def __init__(self):
-                super().__init__(); self.items=[]
-            def handle_starttag(self, tag, attrs):
-                if tag != "a": return
-                a=dict(attrs)
-                if "iusc" in a.get("class", "").split() and a.get("m"):
-                    try: self.items.append(json.loads(a["m"]))
-                    except (ValueError, TypeError): pass
-        parser=ImageLinks();parser.feed(page)
-        url=select_product_image(parser.items, original_name, turkish_name)
-        if url:
-            return (url, search_url, "Bing Görseller")
-    except Exception:
-        pass
+    category = image_category_terms(query, turkish_name)[0]
+    searches = [f"{query} {category}", f"{category} supermarket product"]
+    headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"}
+    for search in searches:
+        params = urllib.parse.urlencode({"q": search, "first": 1, "count": 35})
+        search_url = "https://www.bing.com/images/search?" + params
+        try:
+            request = urllib.request.Request(search_url, headers=headers)
+            with urllib.request.urlopen(request, timeout=8) as response:
+                page = response.read(1800000).decode("utf-8", "replace")
+            parser = BingImages()
+            parser.feed(page)
+            # The second search uses the product type, so avoid unrelated first hits.
+            image_url = select_product_image(parser.items, query, turkish_name)
+            if not image_url:
+                continue
+            # Download on the server: browser hotlink restrictions no longer matter.
+            request = urllib.request.Request(image_url, headers=headers)
+            with urllib.request.urlopen(request, timeout=8) as response:
+                kind = response.headers.get("Content-Type", "").lower()
+                if not kind.startswith("image/") or "svg" in kind:
+                    continue
+                image_bytes = response.read(2500001)
+            if 1000 <= len(image_bytes) <= 2500000:
+                return (image_bytes, search_url, "Bing Görseller")
+        except Exception:
+            continue
     return None
-
 
 
 def render_rows(view):
@@ -1072,20 +1082,19 @@ def render_rows(view):
                     st.image(photo[0], width=220)
                     st.caption(f"[Arama kaynağı: {photo[2]}]({photo[1]}) · Temsili ürün fotoğrafı")
         with b:
-            with st.container(border=True):
-                stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
-                if f"stars_{i}" not in st.session_state:
-                    st.session_state[f"stars_{i}"] = stars-1
-                st.feedback("stars", key=f"stars_{i}",
-                            on_change=save_star_widget, args=(i,))
-                if (st.session_state.get(f"stars_{i}") if st.session_state.get(f"stars_{i}") is not None else stars-1) <= 1:
-                    direction = str(r.get("score_direction", ""))
-                    st.selectbox("Puan hangi yönde yanlış?", ["up", "down"],
-                                 index=["up", "down"].index(direction) if direction in ("up", "down") else None,
-                                 placeholder="Artmalı / Azalmalı", key=f"direction_{i}",
-                                 format_func=lambda x: "⬆️ Artmalı" if x == "up" else "⬇️ Azalmalı",
-                                 help="Bu ürünün AI puanı artırılmalı mı, azaltılmalı mı?",
-                                 label_visibility="collapsed", on_change=save_direction_widget, args=(i,))
+            stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
+            if f"stars_{i}" not in st.session_state:
+                st.session_state[f"stars_{i}"] = stars-1
+            st.feedback("stars", key=f"stars_{i}",
+                        on_change=save_star_widget, args=(i,))
+            if (st.session_state.get(f"stars_{i}") if st.session_state.get(f"stars_{i}") is not None else stars-1) <= 1:
+                direction = str(r.get("score_direction", ""))
+                st.selectbox("Puan hangi yönde yanlış?", ["up", "down"],
+                             index=["up", "down"].index(direction) if direction in ("up", "down") else None,
+                             placeholder="Artmalı / Azalmalı", key=f"direction_{i}",
+                             format_func=lambda x: "⬆️ Artmalı" if x == "up" else "⬇️ Azalmalı",
+                             help="Bu ürünün AI puanı artırılmalı mı, azaltılmalı mı?",
+                             label_visibility="collapsed", on_change=save_direction_widget, args=(i,))
     if len(view)>limit and st.button(f"Tümünü Göster (+{len(view)-limit})"):
         st.session_state.show_all=True;st.rerun()
 
