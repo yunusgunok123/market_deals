@@ -55,6 +55,15 @@ div[data-testid="stHorizontalBlock"]:has(.feedback-controls){gap:3px!important}
 .floating-tools{position:fixed;bottom:72px;right:18px;z-index:999}
 @media(max-width:600px){.block-container{padding-left:.55rem!important;padding-right:.55rem!important}}
 
+
+/* Left-align product titles; keep star controls unchanged. */
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) > div:first-child button[kind="secondary"] {
+    text-align:left!important;justify-content:flex-start!important;
+}
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) > div:first-child button[kind="secondary"] p {
+    text-align:left!important;width:100%!important;
+}
+
 /* Keep the three date controls together, right aligned and vertically centered. */
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker){display:flex!important;align-items:center!important;justify-content:flex-end!important;gap:5px!important;width:100%!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker)>div:first-child{margin-right:auto!important}
@@ -1009,7 +1018,6 @@ def ddg_token(page):
     return None
 
 
-@st.cache_data(ttl=600, show_spinner=False)
 def product_photo(original_name):
     """Search DuckDuckGo Images using ONLY the full original product name."""
     import http.cookiejar
@@ -1048,6 +1056,71 @@ def product_photo(original_name):
         return (None, link, f"DuckDuckGo bağlantı hatası: {type(e).__name__}")
 
 
+
+# One background worker per app process. Never use Streamlit APIs in this worker.
+@st.cache_resource
+def photo_service():
+    return {"pool": ThreadPoolExecutor(max_workers=1, thread_name_prefix="ddg-photo"),
+            "lock": threading.Lock(), "jobs": {}, "results": {},
+            "next_request": 0.0, "blocked_until": 0.0}
+
+
+def photo_job(name, service):
+    with service["lock"]:
+        wait = max(0.0, service["next_request"] - time.monotonic())
+        service["next_request"] = time.monotonic() + wait + 12.0
+    if wait:
+        time.sleep(wait)
+    # If another request was blocked, do not keep hammering DDG.
+    with service["lock"]:
+        blocked = service["blocked_until"] - time.monotonic()
+    if blocked > 0:
+        return (None, ddg_link(name), f"DuckDuckGo HTTP 403: {int(blocked)} sn sonra yeniden deneyin")
+    result = product_photo(name)
+    if result[0] is None and any(code in str(result[2]) for code in ("HTTP 403", "HTTP 429")):
+        with service["lock"]:
+            service["blocked_until"] = max(service["blocked_until"], time.monotonic() + 180.0)
+    return result
+
+
+def ddg_link(name):
+    return "https://duckduckgo.com/?" + urllib.parse.urlencode({"q": name, "iax": "images", "ia": "images"})
+
+
+@st.fragment(run_every="2s")
+def photo_panel(name):
+    service = photo_service()
+    with service["lock"]:
+        result = service["results"].get(name)
+        future = service["jobs"].get(name)
+        blocked = max(0, int(service["blocked_until"] - time.monotonic()))
+        if future is not None and future.done():
+            try:
+                result = future.result()
+            except Exception as exc:
+                result = (None, ddg_link(name), f"Arka plan hatası: {type(exc).__name__}")
+            service["results"][name] = result
+            del service["jobs"][name]
+            future = None
+        if result is None and future is None and not blocked:
+            future = service["pool"].submit(photo_job, name, service)
+            service["jobs"][name] = future
+    if result is not None and result[0]:
+        st.image(result[0], width=220)
+        st.caption(f"[Arama kaynağı: {result[2]}]({result[1]}) · Temsili ürün fotoğrafı")
+    elif future is not None:
+        st.caption("🖼️ Görsel arka planda aranıyor. Diğer işlemleri kullanabilirsiniz.")
+    else:
+        if result is not None:
+            st.caption(f"Görsel alınamadı: {result[2]} · [DuckDuckGo'da aç]({result[1]})")
+        if blocked:
+            st.caption(f"DuckDuckGo geçici engeli: yaklaşık {blocked} saniye sonra tekrar deneyin.")
+        elif st.button("🔄 Tekrar dene", key="retry_" + hashlib.sha256(name.encode()).hexdigest()[:20]):
+            with service["lock"]:
+                service["results"].pop(name, None)
+            st.rerun(scope="fragment")
+
+
 def render_rows(view):
     if view.empty:
         st.info("Bu filtrede ürün yok.")
@@ -1080,24 +1153,7 @@ def render_rows(view):
                         st.info(str(r["score_reason_tr"]))
                     else:
                         st.caption("Henüz puanlanmadı")
-                    product_name = str(r["original_name"])
-                    photo_key = "product_photo_" + hashlib.sha256(product_name.encode("utf-8")).hexdigest()[:20]
-                    photo = st.session_state.get(photo_key)
-                    if photo is None:
-                        with st.spinner("Görsel aranıyor..."):
-                            try:
-                                photo = product_photo(product_name)
-                            except Exception as exc:
-                                photo = (None, link, f"Uygulama hatası: {type(exc).__name__}: {str(exc)[:140]}")
-                        st.session_state[photo_key] = photo
-                    if photo and photo[0] is not None:
-                        st.image(photo[0], width=220)
-                        st.caption(f"[Arama kaynağı: {photo[2]}]({photo[1]}) · Temsili ürün fotoğrafı")
-                    elif photo:
-                        st.caption(f"Görsel alınamadı: {photo[2]} · [DuckDuckGo'da aç]({photo[1]})")
-                        if st.button("🔄 Tekrar dene", key="retry_" + photo_key):
-                            del st.session_state[photo_key]
-                            st.rerun()
+                    photo_panel(str(r["original_name"]))
         with b:
             stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
             if f"stars_{i}" not in st.session_state:
