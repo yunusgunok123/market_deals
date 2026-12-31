@@ -66,26 +66,34 @@ div[data-testid="stHorizontalBlock"]:has(.date-pill) div[data-testid="stElementC
 div[data-testid="stHorizontalBlock"]:has(.date-pill) div[data-testid="stMarkdownContainer"] p{margin:0!important}
 @media(max-width:600px){div[data-testid="stHorizontalBlock"]:has(#date-row-marker)>div:last-child{flex-basis:195px!important;max-width:195px!important}}
 
-/* Compact star rating: same height, radius and subtle background as product header. */
+/* Match the product header: 46px, same dark surface, subtle outline. */
 div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stVerticalBlockBorderWrapper"]{
-  border-radius:12px!important;
   background:rgba(128,128,128,.05)!important;
-  border-color:rgba(128,128,128,.22)!important;
+  border:1px solid rgba(128,128,128,.22)!important;
+  border-radius:12px!important;
+  padding:0!important;
+  min-height:46px!important;
+  box-sizing:border-box!important;
 }
-div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stVerticalBlockBorderWrapper"]>div{
-  padding:5px 7px!important;
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stVerticalBlockBorderWrapper"] [data-testid="stVerticalBlock"]{
+  padding:0 5px!important;
+  margin:0!important;
   gap:0!important;
+  min-height:44px!important;
+  justify-content:center!important;
 }
 div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stFeedback"]{
-  min-height:32px!important;
+  margin:0!important;
+  padding:0!important;
+  min-height:42px!important;
   display:flex!important;
   align-items:center!important;
   justify-content:center!important;
 }
 div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stFeedback"] button{
-  min-height:30px!important;
-  height:30px!important;
-  padding:2px!important;
+  padding:0 2px!important;
+  min-height:32px!important;
+  height:32px!important;
 }
 </style>''', unsafe_allow_html=True)
 
@@ -962,8 +970,8 @@ def manage_dialog():
 def image_category_terms(original, turkish):
     text = (str(original) + " " + str(turkish)).casefold()
     groups = [
-        (r"cola|kola", ["cola", "kola", "soft drink", "frisdrank"]),
-        (r"banana|bananen|muz", ["banana", "bananen", "muz"]),
+        (r"cola|kola", ["cola", "kola", "soft drink", "frisdrank", "soda"]),
+        (r"banana|bananen|muz", ["banana", "bananen", "banane", "bananas"]),
         (r"melk|milk|süt|karnemelk", ["melk", "milk", "süt", "karnemelk"]),
         (r"pindakaas|peanut|fıstık ezmesi", ["pindakaas", "peanut butter", "fıstık ezmesi"]),
         (r"yoghurt|joghurt|yoğurt", ["yoghurt", "yogurt", "yoğurt"]),
@@ -980,22 +988,12 @@ def image_category_terms(original, turkish):
 
 
 def select_product_image(candidates, original, turkish):
-    """Choose an image whose Bing result title identifies the actual product.
-
-    Bing's first image is NOT necessarily the first result of Google Images.
-    Reject irrelevant results instead of displaying a misleading picture.
-    """
-    original_words = [w for w in re.findall(r"[\wÀ-ÿ]+", str(original).casefold()) if len(w) >= 4]
-    category = image_category_terms(original, turkish)
+    """Prefer the first image whose title mentions the product type."""
+    terms = image_category_terms(original, turkish)
     for result in candidates:
         title = str(result.get("t") or "").casefold()
-        source = str(result.get("purl") or "").casefold()
         url = str(result.get("turl") or result.get("murl") or "")
-        if not url.startswith("https://"):
-            continue
-        text = title + " " + source
-        # Require a product-type word and at least one word from the full name.
-        if any(term.casefold() in text for term in category) and any(w in text for w in original_words):
+        if url.startswith("https://") and any(term.casefold() in title for term in terms):
             return url
     return None
 
@@ -1007,9 +1005,9 @@ def product_photo(original_name, turkish_name):
     if len(query) < 3:
         return None
     # Search the FULL original Dutch/German name, not just its first word.
-    search_text = f"{query} {image_category_terms(query, turkish_name)[0]}"
+    search_text = f"{query} {image_category_terms(query, turkish_name)[0]} food grocery supermarket"
     search_url = "https://www.bing.com/images/async?" + urllib.parse.urlencode(
-        {"q": search_text, "mmasync": "1", "first": 1, "count": 12})
+        {"q": search_text, "mmasync": "1", "first": 1, "count": 35})
     try:
         req = urllib.request.Request(search_url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=4) as response:
