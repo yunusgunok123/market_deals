@@ -996,46 +996,45 @@ def select_product_image(candidates, original, turkish):
     return None
 
 
-@st.cache_data(ttl=21600, show_spinner=False)
+@st.cache_data(ttl=2592000, show_spinner=False)
 def product_photo(original_name, turkish_name):
-    """Fetch only Bing HTML metadata; the browser loads the thumbnail itself."""
-    from html.parser import HTMLParser
+    """Find a photo of the SAME branded product in Open Food Facts.
 
-    class BingImages(HTMLParser):
-        def __init__(self):
-            super().__init__()
-            self.items = []
-        def handle_starttag(self, tag, attrs):
-            if tag == "a":
-                a = dict(attrs)
-                if "iusc" in a.get("class", "").split() and a.get("m"):
-                    try:
-                        self.items.append(json.loads(a["m"]))
-                    except (ValueError, TypeError):
-                        pass
-
-    query = str(original_name).strip()[:110]
-    if len(query) < 3:
+    Free, no account/key. Never replace a missing brand with a generic product.
+    """
+    from difflib import SequenceMatcher
+    query = str(original_name).strip()[:120]
+    if len(query) < 4:
         return None
-    search = f"{query} {image_category_terms(query, turkish_name)[0]}"
-    query_params = urllib.parse.urlencode({"q": search, "first": 1, "count": 35})
-    urls = ["https://www.bing.com/images/search?" + query_params,
-            "https://www.bing.com/images/async?" + query_params + "&mmasync=1"]
-    for search_url in urls:
-        try:
-            request = urllib.request.Request(search_url, headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
-                "Accept-Language": "nl-NL,nl;q=0.9,en;q=0.8"})
-            with urllib.request.urlopen(request, timeout=5) as response:
-                page = response.read(1800000).decode("utf-8", "replace")
-            parser = BingImages()
-            parser.feed(page)
-            image_url = select_product_image(parser.items, query, turkish_name)
-            if image_url:
-                return (image_url, search_url, "Bing Görseller")
-        except Exception:
-            continue
-
+    params = urllib.parse.urlencode({"search_terms": query, "page_size": 12,
+                                     "fields": "product_name,brands,image_front_small_url,image_front_url",
+                                     "sort_by": "popularity"})
+    api_url = "https://world.openfoodfacts.org/api/v2/search?" + params
+    try:
+        request = urllib.request.Request(api_url, headers={
+            "User-Agent": "MarketIndirimleri/1.0 (personal noncommercial app)",
+            "Accept": "application/json"})
+        with urllib.request.urlopen(request, timeout=7) as response:
+            products = json.load(response).get("products", [])
+        normalized_query = re.sub(r"[^\w]+", " ", query.casefold()).strip()
+        query_words = set(normalized_query.split())
+        best = (0.0, None)
+        for product in products:
+            name = str(product.get("product_name") or "")
+            brand = str(product.get("brands") or "")
+            combined = re.sub(r"[^\w]+", " ", (brand + " " + name).casefold()).strip()
+            words = set(combined.split())
+            overlap = len(query_words & words) / max(1, len(query_words))
+            similarity = SequenceMatcher(None, normalized_query, combined).ratio()
+            score = max(overlap, similarity)
+            image = product.get("image_front_small_url") or product.get("image_front_url")
+            if isinstance(image, str) and image.startswith("https://") and score > best[0]:
+                best = (score, image)
+        # Require substantial overlap: never substitute a generic peanut-butter jar.
+        if best[0] >= 0.72 and best[1]:
+            return (best[1], api_url, "Open Food Facts (CC BY-SA)")
+    except Exception:
+        pass
     return None
 
 
@@ -1046,8 +1045,10 @@ def render_rows(view):
     limit = len(view) if st.session_state.show_all else 60
     names = list(dict.fromkeys((str(r["original_name"]), str(r["product_name_tr"])) for _,r in view.iloc[:limit].iterrows()))
     photos = {}
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        futures = {pool.submit(product_photo, *name): name for name in names}
+    # Open Food Facts search is rate-limited: at most 8 new searches per view.
+    # Cached searches do not consume additional API requests.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = {pool.submit(product_photo, *name): name for name in names[:8]}
         for future in as_completed(futures):
             try:
                 photos[futures[future]] = future.result()
