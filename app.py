@@ -79,7 +79,7 @@ div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-
   align-items:center!important;
   justify-content:center!important;
   padding:0 4px!important;
-  margin:12px 0 0!important;
+  margin:16px 0 0!important;
 }
 div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stFeedback"]{
   display:flex!important;
@@ -971,6 +971,7 @@ def image_category_terms(original, turkish):
         (r"gehakt|kıyma|hackfleisch", ["gehakt", "kıyma", "hackfleisch"]),
         (r"kaas|peynir|cheese", ["kaas", "peynir", "cheese"]),
         (r"chocolade|çikolata", ["chocolade", "chocolate", "çikolata"]),
+        (r"wraps?|lavaş|lavash|tortilla", ["wrap", "wraps", "tortilla", "lavash"]),
         (r"brood|ekmek|bread", ["brood", "bread", "ekmek"]),
     ]
     for pattern, terms in groups:
@@ -990,7 +991,7 @@ def select_product_image(candidates, original, turkish):
         title = str(item.get("t") or "").casefold()
         url = str(item.get("turl") or item.get("murl") or "")
         hits = sum(w in title for w in words)
-        if url.startswith("https://") and hits >= min(2, len(words)) and any(t in title for t in terms):
+        if url.startswith("https://") and hits >= 1 and any(t in title for t in terms):
             return url
     return None
 
@@ -1017,18 +1018,24 @@ def product_photo(original_name, turkish_name):
     if len(query) < 3:
         return None
     search = f"{query} {image_category_terms(query, turkish_name)[0]}"
-    search_url = "https://www.bing.com/images/search?" + urllib.parse.urlencode({"q": search})
-    try:
-        request = urllib.request.Request(search_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(request, timeout=5) as response:
-            page = response.read(1400000).decode("utf-8", "replace")
-        parser = BingImages()
-        parser.feed(page)
-        url = select_product_image(parser.items, query, turkish_name)
-        if url:
-            return (url, search_url, "Bing Görseller")
-    except Exception:
-        pass
+    query_params = urllib.parse.urlencode({"q": search, "first": 1, "count": 35})
+    urls = ["https://www.bing.com/images/search?" + query_params,
+            "https://www.bing.com/images/async?" + query_params + "&mmasync=1"]
+    for search_url in urls:
+        try:
+            request = urllib.request.Request(search_url, headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
+                "Accept-Language": "nl-NL,nl;q=0.9,en;q=0.8"})
+            with urllib.request.urlopen(request, timeout=5) as response:
+                page = response.read(1800000).decode("utf-8", "replace")
+            parser = BingImages()
+            parser.feed(page)
+            image_url = select_product_image(parser.items, query, turkish_name)
+            if image_url:
+                return (image_url, search_url, "Bing Görseller")
+        except Exception:
+            continue
+
     return None
 
 
