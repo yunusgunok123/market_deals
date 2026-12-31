@@ -4,6 +4,7 @@ Required sheet: deals, with the columns listed in COLS.
 """
 import hashlib
 import urllib.request
+import urllib.error
 import urllib.parse
 import json
 import html
@@ -1041,7 +1042,7 @@ def google_image_from_html(page):
     return None
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def product_photo(original_name, market):
     """Google Images udm=2 using the exact product name and market."""
     query = " ".join(x for x in (str(original_name).strip(), str(market).strip()) if x)
@@ -1052,14 +1053,21 @@ def product_photo(original_name, market):
         request = urllib.request.Request(search_url, headers={
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             "Accept-Language": "nl-NL,nl;q=0.9,en-US;q=0.8,en;q=0.7"})
-        with urllib.request.urlopen(request, timeout=7) as response:
+        with urllib.request.urlopen(request, timeout=5) as response:
             page = response.read(1800000).decode("utf-8", "replace")
+            final_url = response.geturl()
+        if "consent.google" in final_url or "consent.google" in page[:4000]:
+            return (None, search_url, "Google onay sayfası döndürdü")
+        if "unusual traffic" in page.lower() or "captcha" in page[:8000].lower():
+            return (None, search_url, "Google otomatik aramayı engelledi (CAPTCHA)")
         image = google_image_from_html(page)
         if image is not None:
             return (image, search_url, "Google Görseller")
-    except Exception:
-        pass
-    return None
+        return (None, search_url, f"Google HTML içinde görsel bulunamadı ({len(page)} karakter)")
+    except urllib.error.HTTPError as e:
+        return (None, search_url, f"Google HTTP {e.code}")
+    except Exception as e:
+        return (None, search_url, f"Google bağlantı hatası: {type(e).__name__}")
 
 
 def render_rows(view):
@@ -1097,9 +1105,11 @@ def render_rows(view):
                 else:
                     st.caption("Henüz puanlanmadı")
                 photo = photos.get((str(r["original_name"]), str(r["market"])))
-                if photo:
+                if photo and photo[0] is not None:
                     st.image(photo[0], width=220)
                     st.caption(f"[Arama kaynağı: {photo[2]}]({photo[1]}) · Temsili ürün fotoğrafı")
+                elif photo:
+                    st.caption(f"Görsel alınamadı: {photo[2]} · [Google'da aç]({photo[1]})")
         with b:
             stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
             if f"stars_{i}" not in st.session_state:
