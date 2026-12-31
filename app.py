@@ -92,6 +92,37 @@ div[data-testid="stVerticalBlockBorderWrapper"]:has(.product-card-marker) [data-
   width:fit-content!important;max-width:100%!important;margin-inline:auto!important;
 }
 
+
+/* Compact full-width tap target, visually matching the original expander. */
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) > div:first-child [data-testid="stBaseButton-tertiary"],
+button[data-testid="stBaseButton-tertiary"] {
+  width:100%!important;min-height:40px!important;justify-content:flex-start!important;
+  text-align:left!important;padding:0 8px!important;background:transparent!important;
+  border:0!important;box-shadow:none!important;
+}
+button[data-testid="stBaseButton-tertiary"] p,
+button[data-testid="stBaseButton-tertiary"] div {
+  text-align:left!important;justify-content:flex-start!important;
+}
+/* Image is centered regardless of Streamlit's surrounding columns. */
+div[data-testid="stImage"] {margin-left:auto!important;margin-right:auto!important;}
+div[data-testid="stImage"] img {margin-left:auto!important;margin-right:auto!important;display:block!important;}
+/* The rating is one compact button, never a row of five star controls. */
+div[class*="st-key-rate_open_"] button {white-space:nowrap!important;min-width:0!important;padding:6px 4px!important;}
+
+/* Keep product and rating button on one row on phones. */
+@media (max-width:600px) {
+  div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) {
+    display:flex!important;flex-wrap:nowrap!important;align-items:flex-start!important;gap:5px!important;
+  }
+  div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) > div:first-child {
+    flex:1 1 0!important;min-width:0!important;width:auto!important;
+  }
+  div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) > div:last-child {
+    flex:0 0 70px!important;width:70px!important;min-width:70px!important;
+  }
+  div[class*="st-key-rate_open_"] button {font-size:.78rem!important;}
+}
 /* Keep the three date controls together, right aligned and vertically centered. */
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker){display:flex!important;align-items:center!important;justify-content:flex-end!important;gap:5px!important;width:100%!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker)>div:first-child{margin-right:auto!important}
@@ -1143,6 +1174,29 @@ def photo_panel(name):
             st.rerun(scope="fragment")
 
 
+
+@st.dialog("Ürün Puanlaması")
+def rate_product_dialog(idx):
+    row = st.session_state.df.loc[idx]
+    st.markdown(f"**{row['product_name_tr']}**")
+    st.caption("Bu indirim ne kadar iyi?")
+    stars = int(row["user_stars"]) if pd.notna(row["user_stars"]) else 3
+    key = f"stars_{idx}"
+    if key not in st.session_state:
+        st.session_state[key] = stars - 1
+    st.feedback("stars", key=key, on_change=save_star_widget, args=(idx,))
+    selected = st.session_state.get(key)
+    if selected is not None and selected <= 1:
+        direction = str(st.session_state.df.at[idx, "score_direction"])
+        st.selectbox("Puan hangi yönde yanlış?", ["up", "down"],
+                     index=["up", "down"].index(direction) if direction in ("up", "down") else None,
+                     placeholder="Artmalı / Azalmalı", key=f"direction_{idx}",
+                     format_func=lambda x: "⬆️ Artmalı" if x == "up" else "⬇️ Azalmalı",
+                     on_change=save_direction_widget, args=(idx,))
+    if st.button("Kapat", use_container_width=True):
+        st.rerun()
+
+
 def render_rows(view):
     if view.empty:
         st.info("Bu filtrede ürün yok.")
@@ -1179,18 +1233,9 @@ def render_rows(view):
                     photo_panel(str(r["original_name"]))
         with b:
             stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
-            if f"stars_{i}" not in st.session_state:
-                st.session_state[f"stars_{i}"] = stars-1
-            st.feedback("stars", key=f"stars_{i}",
-                        on_change=save_star_widget, args=(i,))
-            if (st.session_state.get(f"stars_{i}") if st.session_state.get(f"stars_{i}") is not None else stars-1) <= 1:
-                direction = str(r.get("score_direction", ""))
-                st.selectbox("Puan hangi yönde yanlış?", ["up", "down"],
-                             index=["up", "down"].index(direction) if direction in ("up", "down") else None,
-                             placeholder="Artmalı / Azalmalı", key=f"direction_{i}",
-                             format_func=lambda x: "⬆️ Artmalı" if x == "up" else "⬇️ Azalmalı",
-                             help="Bu ürünün AI puanı artırılmalı mı, azaltılmalı mı?",
-                             label_visibility="collapsed", on_change=save_direction_widget, args=(i,))
+            if st.button(f"⭐ {stars}/5", key=f"rate_open_{i}", use_container_width=True,
+                         help="Ürünü puanla"):
+                rate_product_dialog(i)
     if len(view)>limit and st.button(f"Tümünü Göster (+{len(view)-limit})"):
         st.session_state.show_all=True;st.rerun()
 
