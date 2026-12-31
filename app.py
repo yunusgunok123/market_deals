@@ -997,91 +997,55 @@ def select_product_image(candidates, original, turkish):
     return None
 
 
-def google_image_from_html(page):
-    """Extract the first Google Images thumbnail, not the Google search-page URL."""
-    from html.parser import HTMLParser
-    import base64
-
-    # Google may JSON-escape image links inside inline script data.
-    page = (page.replace(r"\u003d", "=").replace(r"\u0026", "&")
-                .replace(r"\u003f", "?").replace(r"\/", "/")
-                .replace(r"\x3d", "=").replace(r"\x26", "&"))
-
-    class Images(HTMLParser):
-        def __init__(self):
-            super().__init__()
-            self.urls = []
-            self.inline = []
-        def handle_starttag(self, tag, attrs):
-            if tag != "img":
-                return
-            a = dict(attrs)
-            for key in ("src", "data-src", "data-iurl"):
-                value = html.unescape(a.get(key, ""))
-                if "gstatic.com/images?q=tbn:" in value and value.startswith("https://"):
-                    self.urls.append(value)
-                elif value.startswith("data:image/") and ";base64," in value:
-                    self.inline.append(value)
-
-    parser = Images()
-    parser.feed(page)
-    if parser.urls:
-        return parser.urls[0]
-    # Some Google HTML variants contain thumbnail URLs only in script JSON.
-    matches = re.findall(r'https://encrypted-tbn[0-9]+\.gstatic\.com/images\?q=tbn:[^\s"<>\\]+', page)
-    if matches:
-        return html.unescape(matches[0]).rstrip("',;)")
-    # Last resort: thumbnails embedded in HTML, without a separate image download.
-    for value in parser.inline:
-        try:
-            data = base64.b64decode(value.split(",", 1)[1], validate=True)
-            if 2500 < len(data) < 400000:
-                return data
-        except (ValueError, TypeError):
-            continue
+def ddg_token(page):
+    """Extract DuckDuckGo's undocumented image-search vqd token."""
+    for pattern in (r'vqd=[\"\']([^\"\'&]+)',
+                    r'vqd\s*[:=]\s*[\"\']([^\"\']+)',
+                    r'vqd%3D([a-zA-Z0-9_-]+)',
+                    r'[?&]vqd=([a-zA-Z0-9_-]+)'):
+        found = re.search(pattern, page)
+        if found:
+            return html.unescape(found.group(1))
     return None
 
 
-@st.cache_data(ttl=300, show_spinner=False)
-def product_photo(original_name, market):
-    """Google Images udm=2 using the exact product name and market."""
-    query = " ".join(x for x in (str(original_name).strip(), str(market).strip()) if x)
-    if len(query) < 4:
-        return None
-    search_url = "https://www.google.com/search?" + urllib.parse.urlencode({"q": query, "udm": "2"})
+@st.cache_data(ttl=600, show_spinner=False)
+def product_photo(original_name):
+    """Search DuckDuckGo Images using ONLY the full original product name."""
+    import http.cookiejar
+    query = str(original_name).strip()
+    link = "https://duckduckgo.com/?" + urllib.parse.urlencode({"q": query, "iax": "images", "ia": "images"})
+    if len(query) < 3:
+        return (None, link, "Ürün adı eksik")
+    headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+               "Accept-Language": "nl-NL,nl;q=0.9,en;q=0.8", "Referer": "https://duckduckgo.com/"}
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     try:
-        request = urllib.request.Request(search_url, headers={
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            "Accept-Language": "nl-NL,nl;q=0.9,en-US;q=0.8,en;q=0.7"})
-        with urllib.request.urlopen(request, timeout=5) as response:
-            page = response.read(1800000).decode("utf-8", "replace")
-            final_url = response.geturl()
-        if "consent.google" in final_url or "consent.google" in page[:4000]:
-            return (None, search_url, "Google onay sayfası döndürdü")
-        if "unusual traffic" in page.lower() or "captcha" in page[:8000].lower():
-            return (None, search_url, "Google otomatik aramayı engelledi (CAPTCHA)")
-        image = google_image_from_html(page)
-        if image is not None:
-            return (image, search_url, "Google Görseller")
-        return (None, search_url, f"Google HTML içinde görsel bulunamadı ({len(page)} karakter)")
+        req = urllib.request.Request("https://duckduckgo.com/?" + urllib.parse.urlencode({"q": query, "ia": "images"}), headers=headers)
+        with opener.open(req, timeout=6) as response:
+            page = response.read(900000).decode("utf-8", "replace")
+        token = ddg_token(page)
+        if not token:
+            return (None, link, f"DuckDuckGo vqd token bulunamadı (HTML {len(page)} karakter)")
+        url = "https://duckduckgo.com/i.js?" + urllib.parse.urlencode({"l": "nl-nl", "o": "json", "q": query, "vqd": token, "f": ",,,", "p": "1"})
+        req = urllib.request.Request(url, headers={**headers, "Accept": "application/json"})
+        with opener.open(req, timeout=6) as response:
+            raw = response.read(1200000).decode("utf-8", "replace")
+            content_type = response.headers.get("Content-Type", "")
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return (None, link, f"DuckDuckGo JSON dönmedi ({content_type or 'bilinmeyen tür'}, {len(raw)} karakter)")
+        results = data.get("results", [])
+        for item in results:
+            thumb = item.get("thumbnail") or item.get("image")
+            if isinstance(thumb, str) and thumb.startswith("https://"):
+                return (thumb, link, "DuckDuckGo Images")
+        return (None, link, f"DuckDuckGo sonuçlarda geçerli görsel yok ({len(results)} sonuç)")
     except urllib.error.HTTPError as e:
-        return (None, search_url, f"Google HTTP {e.code}")
+        return (None, link, f"DuckDuckGo HTTP {e.code}")
     except Exception as e:
-        return (None, search_url, f"Google bağlantı hatası: {type(e).__name__}")
-
-
-def google_html_debug(original_name, market):
-    """Fetch one raw Google response for diagnosis; never download product images."""
-    query = f"{original_name} {market}".strip()
-    url = "https://www.google.com/search?" + urllib.parse.urlencode({"q": query, "udm": "2"})
-    request = urllib.request.Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept-Language": "nl-NL,nl;q=0.9,en-US;q=0.8,en;q=0.7"})
-    try:
-        with urllib.request.urlopen(request, timeout=8) as response:
-            return response.read(1800000)
-    except Exception as exc:
-        return f"Google request failed: {type(exc).__name__}: {exc}".encode()
+        return (None, link, f"DuckDuckGo bağlantı hatası: {type(e).__name__}")
 
 
 def render_rows(view):
@@ -1089,9 +1053,9 @@ def render_rows(view):
         st.info("Bu filtrede ürün yok.")
         return
     limit = len(view) if st.session_state.show_all else 60
-    names = list(dict.fromkeys((str(r["original_name"]), str(r["market"])) for _,r in view.iloc[:limit].iterrows()))
+    names = list(dict.fromkeys(str(r["original_name"]) for _,r in view.iloc[:limit].iterrows()))
     photos = {}
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         futures = {pool.submit(product_photo, *name): name for name in names}
         for future in as_completed(futures):
             try:
@@ -1107,8 +1071,8 @@ def render_rows(view):
             is_unit_only = (not str(r["unit_size"]).strip() and up and abs(float(r["deal_price"])-float(normalized_unit_price(r["deal_price"],"",r["price_per_kg_or_l"])[0] or 0)) < .01)
             price_label = f"**{up}**" if is_unit_only else f"**€{r['deal_price']:.2f}** {r['unit_size']}" + (f" ({up})" if up else "")
             with st.expander(f"**{score}** | {r['product_name_tr']} | {price_label}"):
-                search = quote_plus(str(r["original_name"]) + " " + str(r["market"]))
-                link = f"https://www.google.com/search?q={search}&udm=2"
+                search = quote_plus(str(r["original_name"]))
+                link = f"https://duckduckgo.com/?q={search}&iax=images&ia=images"
                 values = [f'<a href="{html.escape(link,quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(str(r["original_name"]))} ↗ Görseller</a>',html.escape(str(r["market"])),html.escape(str(r["folder_date"])),html.escape(str(r["category"]))]
                 page = pd.to_numeric(r.get("source_page"),errors="coerce")
                 if pd.notna(page) and page >= 1:
@@ -1118,17 +1082,12 @@ def render_rows(view):
                     st.info(str(r["score_reason_tr"]))
                 else:
                     st.caption("Henüz puanlanmadı")
-                photo = photos.get((str(r["original_name"]), str(r["market"])))
+                photo = photos.get(str(r["original_name"]))
                 if photo and photo[0] is not None:
                     st.image(photo[0], width=220)
                     st.caption(f"[Arama kaynağı: {photo[2]}]({photo[1]}) · Temsili ürün fotoğrafı")
                 elif photo:
-                    st.caption(f"Görsel alınamadı: {photo[2]} · [Google'da aç]({photo[1]})")
-                    if st.button("🔎 Google HTML tanılama", key=f"html_diag_{i}"):
-                        st.session_state[f"html_data_{i}"] = google_html_debug(str(r["original_name"]), str(r["market"]))
-                    if f"html_data_{i}" in st.session_state:
-                        st.download_button("Google HTML dosyasını indir", data=st.session_state[f"html_data_{i}"],
-                                           file_name="google_images_debug.html", mime="text/html", key=f"html_download_{i}")
+                    st.caption(f"Görsel alınamadı: {photo[2]} · [DuckDuckGo'da aç]({photo[1]})")
         with b:
             stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
             if f"stars_{i}" not in st.session_state:
