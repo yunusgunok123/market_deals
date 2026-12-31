@@ -996,43 +996,67 @@ def select_product_image(candidates, original, turkish):
     return None
 
 
-@st.cache_data(ttl=2592000, show_spinner=False)
-def product_photo(original_name, turkish_name):
-    """Find a photo of the SAME branded product in Open Food Facts.
+def google_image_from_html(page):
+    """Extract the first Google Images thumbnail, not the Google search-page URL."""
+    from html.parser import HTMLParser
+    import base64
 
-    Free, no account/key. Never replace a missing brand with a generic product.
-    """
-    from difflib import SequenceMatcher
-    query = str(original_name).strip()[:120]
+    # Google may JSON-escape image links inside inline script data.
+    page = (page.replace(r"\u003d", "=").replace(r"\u0026", "&")
+                .replace(r"\u003f", "?").replace(r"\/", "/")
+                .replace(r"\x3d", "=").replace(r"\x26", "&"))
+
+    class Images(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.urls = []
+            self.inline = []
+        def handle_starttag(self, tag, attrs):
+            if tag != "img":
+                return
+            a = dict(attrs)
+            for key in ("src", "data-src", "data-iurl"):
+                value = html.unescape(a.get(key, ""))
+                if "gstatic.com/images?q=tbn:" in value and value.startswith("https://"):
+                    self.urls.append(value)
+                elif value.startswith("data:image/") and ";base64," in value:
+                    self.inline.append(value)
+
+    parser = Images()
+    parser.feed(page)
+    if parser.urls:
+        return parser.urls[0]
+    # Some Google HTML variants contain thumbnail URLs only in script JSON.
+    matches = re.findall(r'https://encrypted-tbn[0-9]+\.gstatic\.com/images\?q=tbn:[^\s"<>\\]+', page)
+    if matches:
+        return html.unescape(matches[0]).rstrip("',;)")
+    # Last resort: thumbnails embedded in HTML, without a separate image download.
+    for value in parser.inline:
+        try:
+            data = base64.b64decode(value.split(",", 1)[1], validate=True)
+            if 2500 < len(data) < 400000:
+                return data
+        except (ValueError, TypeError):
+            continue
+    return None
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def product_photo(original_name, market):
+    """Google Images udm=2 using the exact product name and market."""
+    query = " ".join(x for x in (str(original_name).strip(), str(market).strip()) if x)
     if len(query) < 4:
         return None
-    params = urllib.parse.urlencode({"search_terms": query, "page_size": 12,
-                                     "fields": "product_name,brands,image_front_small_url,image_front_url",
-                                     "sort_by": "popularity"})
-    api_url = "https://world.openfoodfacts.org/api/v2/search?" + params
+    search_url = "https://www.google.com/search?" + urllib.parse.urlencode({"q": query, "udm": "2"})
     try:
-        request = urllib.request.Request(api_url, headers={
-            "User-Agent": "MarketIndirimleri/1.0 (personal noncommercial app)",
-            "Accept": "application/json"})
+        request = urllib.request.Request(search_url, headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept-Language": "nl-NL,nl;q=0.9,en-US;q=0.8,en;q=0.7"})
         with urllib.request.urlopen(request, timeout=7) as response:
-            products = json.load(response).get("products", [])
-        normalized_query = re.sub(r"[^\w]+", " ", query.casefold()).strip()
-        query_words = set(normalized_query.split())
-        best = (0.0, None)
-        for product in products:
-            name = str(product.get("product_name") or "")
-            brand = str(product.get("brands") or "")
-            combined = re.sub(r"[^\w]+", " ", (brand + " " + name).casefold()).strip()
-            words = set(combined.split())
-            overlap = len(query_words & words) / max(1, len(query_words))
-            similarity = SequenceMatcher(None, normalized_query, combined).ratio()
-            score = max(overlap, similarity)
-            image = product.get("image_front_small_url") or product.get("image_front_url")
-            if isinstance(image, str) and image.startswith("https://") and score > best[0]:
-                best = (score, image)
-        # Require substantial overlap: never substitute a generic peanut-butter jar.
-        if best[0] >= 0.72 and best[1]:
-            return (best[1], api_url, "Open Food Facts (CC BY-SA)")
+            page = response.read(1800000).decode("utf-8", "replace")
+        image = google_image_from_html(page)
+        if image is not None:
+            return (image, search_url, "Google Görseller")
     except Exception:
         pass
     return None
@@ -1043,12 +1067,10 @@ def render_rows(view):
         st.info("Bu filtrede ürün yok.")
         return
     limit = len(view) if st.session_state.show_all else 60
-    names = list(dict.fromkeys((str(r["original_name"]), str(r["product_name_tr"])) for _,r in view.iloc[:limit].iterrows()))
+    names = list(dict.fromkeys((str(r["original_name"]), str(r["market"])) for _,r in view.iloc[:limit].iterrows()))
     photos = {}
-    # Open Food Facts search is rate-limited: at most 8 new searches per view.
-    # Cached searches do not consume additional API requests.
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = {pool.submit(product_photo, *name): name for name in names[:8]}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = {pool.submit(product_photo, *name): name for name in names}
         for future in as_completed(futures):
             try:
                 photos[futures[future]] = future.result()
@@ -1064,7 +1086,7 @@ def render_rows(view):
             price_label = f"**{up}**" if is_unit_only else f"**€{r['deal_price']:.2f}** {r['unit_size']}" + (f" ({up})" if up else "")
             with st.expander(f"**{score}** | {r['product_name_tr']} | {price_label}"):
                 search = quote_plus(str(r["original_name"]) + " " + str(r["market"]))
-                link = f"https://www.google.com/search?tbm=isch&q={search}"
+                link = f"https://www.google.com/search?q={search}&udm=2"
                 values = [f'<a href="{html.escape(link,quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(str(r["original_name"]))} ↗ Görseller</a>',html.escape(str(r["market"])),html.escape(str(r["folder_date"])),html.escape(str(r["category"]))]
                 page = pd.to_numeric(r.get("source_page"),errors="coerce")
                 if pd.notna(page) and page >= 1:
@@ -1074,7 +1096,7 @@ def render_rows(view):
                     st.info(str(r["score_reason_tr"]))
                 else:
                     st.caption("Henüz puanlanmadı")
-                photo = photos.get((str(r["original_name"]), str(r["product_name_tr"])))
+                photo = photos.get((str(r["original_name"]), str(r["market"])))
                 if photo:
                     st.image(photo[0], width=220)
                     st.caption(f"[Arama kaynağı: {photo[2]}]({photo[1]}) · Temsili ürün fotoğrafı")
