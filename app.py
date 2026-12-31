@@ -1053,17 +1053,6 @@ def render_rows(view):
         st.info("Bu filtrede ürün yok.")
         return
     limit = len(view) if st.session_state.show_all else 60
-    names = list(dict.fromkeys(str(r["original_name"]) for _,r in view.iloc[:limit].iterrows()))
-    photos = {}
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        futures = {pool.submit(product_photo, name): name for name in names}
-        for future in as_completed(futures):
-            try:
-                photos[futures[future]] = future.result()
-            except Exception as exc:
-                query = futures[future]
-                link = "https://duckduckgo.com/?" + urllib.parse.urlencode({"q": query, "iax": "images", "ia": "images"})
-                photos[query] = (None, link, f"Uygulama hatası: {type(exc).__name__}: {str(exc)[:140]}")
     for i,r in view.iloc[:limit].iterrows():
         a,b = st.columns([7,1.7],vertical_alignment="top",gap="small")
         with a:
@@ -1072,24 +1061,43 @@ def render_rows(view):
             up = unit_text(r)
             is_unit_only = (not str(r["unit_size"]).strip() and up and abs(float(r["deal_price"])-float(normalized_unit_price(r["deal_price"],"",r["price_per_kg_or_l"])[0] or 0)) < .01)
             price_label = f"**{up}**" if is_unit_only else f"**€{r['deal_price']:.2f}** {r['unit_size']}" + (f" ({up})" if up else "")
-            with st.expander(f"**{score}** | {r['product_name_tr']} | {price_label}"):
-                search = quote_plus(str(r["original_name"]))
-                link = f"https://duckduckgo.com/?q={search}&iax=images&ia=images"
-                values = [f'<a href="{html.escape(link,quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(str(r["original_name"]))} ↗ Görseller</a>',html.escape(str(r["market"])),html.escape(str(r["folder_date"])),html.escape(str(r["category"]))]
-                page = pd.to_numeric(r.get("source_page"),errors="coerce")
-                if pd.notna(page) and page >= 1:
-                    values.append(f"📄 Sayfa {int(page)}")
-                st.html('<div class="deal-info-badges">'+''.join(f'<span class="deal-info-badge">{v}</span>' for v in values)+'</div>')
-                if str(r["score_reason_tr"]).strip():
-                    st.info(str(r["score_reason_tr"]))
-                else:
-                    st.caption("Henüz puanlanmadı")
-                photo = photos.get(str(r["original_name"]))
-                if photo and photo[0] is not None:
-                    st.image(photo[0], width=220)
-                    st.caption(f"[Arama kaynağı: {photo[2]}]({photo[1]}) · Temsili ürün fotoğrafı")
-                elif photo:
-                    st.caption(f"Görsel alınamadı: {photo[2]} · [DuckDuckGo'da aç]({photo[1]})")
+            open_key = "deal_open_" + hashlib.sha256(f"{i}|{r['original_name']}|{r['market']}".encode("utf-8")).hexdigest()[:20]
+            is_open = st.session_state.get(open_key, False)
+            if st.button(f"{'▾' if is_open else '▸'}  {score} | {r['product_name_tr']} | {price_label}",
+                         key="toggle_" + open_key, use_container_width=True):
+                is_open = not is_open
+                st.session_state[open_key] = is_open
+            if is_open:
+                with st.container(border=True):
+                    search = quote_plus(str(r["original_name"]))
+                    link = f"https://duckduckgo.com/?q={search}&iax=images&ia=images"
+                    values = [f'<a href="{html.escape(link,quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(str(r["original_name"]))} ↗ Görseller</a>',html.escape(str(r["market"])),html.escape(str(r["folder_date"])),html.escape(str(r["category"]))]
+                    page = pd.to_numeric(r.get("source_page"),errors="coerce")
+                    if pd.notna(page) and page >= 1:
+                        values.append(f"📄 Sayfa {int(page)}")
+                    st.html('<div class="deal-info-badges">'+''.join(f'<span class="deal-info-badge">{v}</span>' for v in values)+'</div>')
+                    if str(r["score_reason_tr"]).strip():
+                        st.info(str(r["score_reason_tr"]))
+                    else:
+                        st.caption("Henüz puanlanmadı")
+                    product_name = str(r["original_name"])
+                    photo_key = "product_photo_" + hashlib.sha256(product_name.encode("utf-8")).hexdigest()[:20]
+                    photo = st.session_state.get(photo_key)
+                    if photo is None:
+                        with st.spinner("Görsel aranıyor..."):
+                            try:
+                                photo = product_photo(product_name)
+                            except Exception as exc:
+                                photo = (None, link, f"Uygulama hatası: {type(exc).__name__}: {str(exc)[:140]}")
+                        st.session_state[photo_key] = photo
+                    if photo and photo[0] is not None:
+                        st.image(photo[0], width=220)
+                        st.caption(f"[Arama kaynağı: {photo[2]}]({photo[1]}) · Temsili ürün fotoğrafı")
+                    elif photo:
+                        st.caption(f"Görsel alınamadı: {photo[2]} · [DuckDuckGo'da aç]({photo[1]})")
+                        if st.button("🔄 Tekrar dene", key="retry_" + photo_key):
+                            del st.session_state[photo_key]
+                            st.rerun()
         with b:
             stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
             if f"stars_{i}" not in st.session_state:
