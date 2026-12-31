@@ -201,6 +201,38 @@ div[class*="st-key-action_manage"] button {
   box-shadow:0 3px 12px rgba(0,0,0,.22)!important;
   display:flex!important;align-items:center!important;justify-content:center!important;
 }
+
+/* Mobile: keep market picker and date navigation in one row. */
+@media (max-width:600px) {
+  div[data-testid="stHorizontalBlock"]:has(#date-row-marker) {
+    display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;
+    align-items:center!important;gap:6px!important;width:100%!important;
+  }
+  div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div:first-child {
+    flex:1 1 0!important;width:0!important;min-width:0!important;max-width:none!important;
+  }
+  div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div:last-child {
+    flex:0 0 174px!important;width:174px!important;min-width:0!important;max-width:174px!important;
+  }
+  div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div:first-child [data-testid="stSelectbox"] {
+    width:100%!important;min-width:0!important;
+  }
+  div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div:first-child [data-baseweb="select"] {
+    min-width:0!important;width:100%!important;
+  }
+  div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div:first-child [data-baseweb="select"] > div {
+    min-width:0!important;overflow:hidden!important;
+  }
+  div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stHorizontalBlock"]:has(.date-pill) {
+    gap:3px!important;justify-content:space-between!important;
+  }
+  div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stHorizontalBlock"]:has(.date-pill) button {
+    width:28px!important;min-width:28px!important;height:36px!important;min-height:36px!important;
+  }
+  div[data-testid="stHorizontalBlock"]:has(#date-row-marker) .date-pill {
+    font-size:.72rem!important;padding:5px 5px!important;height:36px!important;
+  }
+}
 </style>''', unsafe_allow_html=True)
 
 class Meta(BaseModel):
