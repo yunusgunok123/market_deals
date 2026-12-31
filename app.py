@@ -56,6 +56,14 @@ div[data-testid="stHorizontalBlock"]:has(.feedback-controls){gap:3px!important}
 @media(max-width:600px){.block-container{padding-left:.55rem!important;padding-right:.55rem!important}}
 
 
+/* Unified product card, with a left-aligned clickable header. */
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) div[data-testid="stVerticalBlockBorderWrapper"]:has(button[kind="secondary"]) button[kind="secondary"] {
+  justify-content:flex-start!important;text-align:left!important;
+  border:0!important;background:transparent!important;padding-left:4px!important;
+}
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) div[data-testid="stVerticalBlockBorderWrapper"]:has(button[kind="secondary"]) button[kind="secondary"] p {
+  text-align:left!important;width:100%!important;
+}
 /* Left-align product titles; keep star controls unchanged. */
 div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) > div:first-child button[kind="secondary"] {
     text-align:left!important;justify-content:flex-start!important;
@@ -1065,22 +1073,48 @@ def photo_service():
             "next_request": 0.0, "blocked_until": 0.0}
 
 
+def bing_photo(name):
+    """Read Bing's public image-result cards; report useful diagnostics on failure."""
+    from html.parser import HTMLParser
+    class Cards(HTMLParser):
+        def __init__(self):
+            super().__init__(); self.items = []
+        def handle_starttag(self, tag, attrs):
+            if tag != "a": return
+            d = dict(attrs)
+            if "iusc" in d.get("class", "").split() and "m" in d:
+                try: self.items.append(json.loads(html.unescape(d["m"])))
+                except (ValueError, TypeError): pass
+    link = "https://www.bing.com/images/search?" + urllib.parse.urlencode({"q": name})
+    endpoint = "https://www.bing.com/images/async?" + urllib.parse.urlencode({"q": name, "first": 1, "count": 20, "async": 1})
+    req = urllib.request.Request(endpoint, headers={
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Language": "nl-NL,nl;q=0.9,en;q=0.8"})
+    try:
+        with urllib.request.urlopen(req, timeout=7) as response:
+            body = response.read(900000).decode("utf-8", "replace")
+            status = response.status
+            content_type = response.headers.get("Content-Type", "")
+        parser = Cards(); parser.feed(body)
+        for item in parser.items:
+            url = item.get("turl") or item.get("murl")
+            if isinstance(url, str) and url.startswith("https://"):
+                return (url, link, "Bing Images")
+        excerpt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))[:170]
+        return (None, link, f"Bing HTTP {status}; {content_type}; kart={len(parser.items)}; HTML={len(body)}; yanıt: {excerpt}")
+    except urllib.error.HTTPError as exc:
+        snippet = re.sub(r"\s+", " ", exc.read(350).decode("utf-8", "replace"))[:170]
+        return (None, link, f"Bing HTTP {exc.code}; yanıt: {snippet}")
+    except Exception as exc:
+        return (None, link, f"Bing {type(exc).__name__}: {str(exc)[:160]}")
+
+
 def photo_job(name, service):
     with service["lock"]:
         wait = max(0.0, service["next_request"] - time.monotonic())
-        service["next_request"] = time.monotonic() + wait + 12.0
-    if wait:
-        time.sleep(wait)
-    # If another request was blocked, do not keep hammering DDG.
-    with service["lock"]:
-        blocked = service["blocked_until"] - time.monotonic()
-    if blocked > 0:
-        return (None, ddg_link(name), f"DuckDuckGo HTTP 403: {int(blocked)} sn sonra yeniden deneyin")
-    result = product_photo(name)
-    if result[0] is None and any(code in str(result[2]) for code in ("HTTP 403", "HTTP 429")):
-        with service["lock"]:
-            service["blocked_until"] = max(service["blocked_until"], time.monotonic() + 180.0)
-    return result
+        service["next_request"] = time.monotonic() + wait + 8.0
+    if wait: time.sleep(wait)
+    return bing_photo(name)
 
 
 def ddg_link(name):
@@ -1112,9 +1146,9 @@ def photo_panel(name):
         st.caption("🖼️ Görsel arka planda aranıyor. Diğer işlemleri kullanabilirsiniz.")
     else:
         if result is not None:
-            st.caption(f"Görsel alınamadı: {result[2]} · [DuckDuckGo'da aç]({result[1]})")
+            st.caption(f"Görsel alınamadı: {result[2]} · [Bing'de aç]({result[1]})")
         if blocked:
-            st.caption(f"DuckDuckGo geçici engeli: yaklaşık {blocked} saniye sonra tekrar deneyin.")
+            st.caption(f"Arama motoru geçici engeli: yaklaşık {blocked} saniye sonra tekrar deneyin.")
         elif st.button("🔄 Tekrar dene", key="retry_" + hashlib.sha256(name.encode()).hexdigest()[:20]):
             with service["lock"]:
                 service["results"].pop(name, None)
@@ -1136,24 +1170,25 @@ def render_rows(view):
             price_label = f"**{up}**" if is_unit_only else f"**€{r['deal_price']:.2f}** {r['unit_size']}" + (f" ({up})" if up else "")
             open_key = "deal_open_" + hashlib.sha256(f"{i}|{r['original_name']}|{r['market']}".encode("utf-8")).hexdigest()[:20]
             is_open = st.session_state.get(open_key, False)
-            if st.button(f"{'▾' if is_open else '▸'}  {score} | {r['product_name_tr']} | {price_label}",
-                         key="toggle_" + open_key, use_container_width=True):
-                is_open = not is_open
-                st.session_state[open_key] = is_open
-            if is_open:
-                with st.container(border=True):
-                    search = quote_plus(str(r["original_name"]))
-                    link = f"https://duckduckgo.com/?q={search}&iax=images&ia=images"
-                    values = [f'<a href="{html.escape(link,quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(str(r["original_name"]))} ↗ Görseller</a>',html.escape(str(r["market"])),html.escape(str(r["folder_date"])),html.escape(str(r["category"]))]
-                    page = pd.to_numeric(r.get("source_page"),errors="coerce")
-                    if pd.notna(page) and page >= 1:
-                        values.append(f"📄 Sayfa {int(page)}")
-                    st.html('<div class="deal-info-badges">'+''.join(f'<span class="deal-info-badge">{v}</span>' for v in values)+'</div>')
-                    if str(r["score_reason_tr"]).strip():
-                        st.info(str(r["score_reason_tr"]))
-                    else:
-                        st.caption("Henüz puanlanmadı")
-                    photo_panel(str(r["original_name"]))
+            with st.container(border=True):
+                if st.button(f"{'▾' if is_open else '▸'}  {score} | {r['product_name_tr']} | {price_label}",
+                             key="toggle_" + open_key, use_container_width=True):
+                    is_open = not is_open
+                    st.session_state[open_key] = is_open
+                if is_open:
+                    with st.container():
+                        search = quote_plus(str(r["original_name"]))
+                        link = f"https://www.bing.com/images/search?q={search}"
+                        values = [f'<a href="{html.escape(link,quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(str(r["original_name"]))} ↗ Görseller</a>',html.escape(str(r["market"])),html.escape(str(r["folder_date"])),html.escape(str(r["category"]))]
+                        page = pd.to_numeric(r.get("source_page"),errors="coerce")
+                        if pd.notna(page) and page >= 1:
+                            values.append(f"📄 Sayfa {int(page)}")
+                        st.html('<div class="deal-info-badges">'+''.join(f'<span class="deal-info-badge">{v}</span>' for v in values)+'</div>')
+                        if str(r["score_reason_tr"]).strip():
+                            st.info(str(r["score_reason_tr"]))
+                        else:
+                            st.caption("Henüz puanlanmadı")
+                        photo_panel(str(r["original_name"]))
         with b:
             stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
             if f"stars_{i}" not in st.session_state:
