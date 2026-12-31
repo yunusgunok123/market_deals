@@ -16,6 +16,7 @@ import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from difflib import SequenceMatcher
 from urllib.parse import quote_plus
 from typing import Literal
@@ -174,6 +175,31 @@ div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-
   justify-content:center!important;
   margin:0!important;
   padding:0!important;
+}
+
+/* Three compact floating action buttons, bottom-left, safe-area aware. */
+div[class*="st-key-action_upload"],
+div[class*="st-key-action_score"],
+div[class*="st-key-action_manage"] {
+  position:fixed!important;
+  bottom:calc(18px + env(safe-area-inset-bottom, 0px))!important;
+  z-index:999!important;
+  width:46px!important;
+  height:46px!important;
+  margin:0!important;
+}
+div[class*="st-key-action_upload"] {left:12px!important;}
+div[class*="st-key-action_score"] {left:66px!important;}
+div[class*="st-key-action_manage"] {left:120px!important;}
+div[class*="st-key-action_upload"] button,
+div[class*="st-key-action_score"] button,
+div[class*="st-key-action_manage"] button {
+  width:46px!important;height:46px!important;min-height:46px!important;
+  padding:0!important;border-radius:50%!important;
+  background:var(--secondary-background-color, #252b34)!important;
+  border:1px solid rgba(128,128,128,.4)!important;
+  box-shadow:0 3px 12px rgba(0,0,0,.22)!important;
+  display:flex!important;align-items:center!important;justify-content:center!important;
 }
 </style>''', unsafe_allow_html=True)
 
@@ -684,8 +710,23 @@ if "df" not in st.session_state:
         st.session_state.df = pd.DataFrame(columns=COLS + ["_date"])
         st.session_state.load_error = str(exc)
 if "day" not in st.session_state:
-    dates = st.session_state.df["_date"].dropna().tolist()
-    st.session_state.day = max(dates) if dates else date.today()
+    st.session_state.day = datetime.now(ZoneInfo("Europe/Amsterdam")).date()
+today_local = datetime.now(ZoneInfo("Europe/Amsterdam")).date()
+if "last_local_day" not in st.session_state:
+    st.session_state.last_local_day = today_local
+elif today_local != st.session_state.last_local_day:
+    if not st.session_state.get("date_manually_selected", False):
+        st.session_state.day = today_local
+    st.session_state.last_local_day = today_local
+# Read cached Sheets data on reruns (cache expires every five minutes).
+# Never overwrite pending local feedback or ongoing upload/scoring work.
+if (not st.session_state.get("dirty") and not st.session_state.get("upload_job")
+        and not st.session_state.get("score_active") and not st.session_state.get("score_job")):
+    try:
+        st.session_state.df = read_sheet().copy()
+        st.session_state.load_error = None
+    except Exception as exc:
+        st.session_state.load_error = str(exc)
 if st.session_state.toast:
     st.toast(st.session_state.toast)
     st.session_state.toast = None
@@ -986,6 +1027,7 @@ def processing_dialog():
         save_sheet(pd.concat([base,rows],ignore_index=True), allow_delete=(mode == "Mevcut broşürü değiştir"))
         refresh()
         st.session_state.day = dt
+        st.session_state.date_manually_selected = True
         st.session_state.upload_job = None
         st.session_state.upload_stage = 0
         st.session_state.toast = f"{len(rows)} ürün kaydedildi. {len(failures)} sayfa hatası."
@@ -1268,14 +1310,14 @@ with right:
     p,c,n = st.columns([1,2.8,1],vertical_alignment="center",gap="small")
     with p:
         if st.button("◀",disabled=not prev):
-            st.session_state.day=prev[-1];st.session_state.show_all=False;st.rerun()
+            st.session_state.day=prev[-1];st.session_state.date_manually_selected=True;st.session_state.show_all=False;st.rerun()
     with c:
         _,active = active_view(df,selected,st.session_state.day)
         color = "#16a34a" if active else "#dc2626"
         st.html(f'<div class="date-pill">{dmy(st.session_state.day)} <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:{color};margin-left:6px"></span></div>')
     with n:
         if st.button("▶",disabled=not nxt):
-            st.session_state.day=nxt[0];st.session_state.show_all=False;st.rerun()
+            st.session_state.day=nxt[0];st.session_state.date_manually_selected=True;st.session_state.show_all=False;st.rerun()
 
 view,active = active_view(df,selected,st.session_state.day)
 if not active:
@@ -1310,20 +1352,14 @@ if not view.empty:
         view=view.sort_values("product_name_tr",key=lambda s:s.str.casefold())
     render_rows(view)
 
-# Keep original compact action row; no manual save icon.
-buttons=st.columns(4,vertical_alignment="center")
-with buttons[0]:
-    if st.button("📤",help="Broşür yükle",use_container_width=True):
-        upload_dialog()
-with buttons[1]:
-    if st.button("✨",help="Puanla",disabled=df.empty,use_container_width=True):
-        score_dialog()
-with buttons[2]:
-    if st.button("⚙️",help="Yönetim",use_container_width=True):
-        manage_dialog()
-with buttons[3]:
-    if st.button("🔄",help="Google Sheets'ten yenile",use_container_width=True):
-        refresh();st.rerun()
+# Floating action buttons, anchored to the viewport's bottom-left.
+# Keys provide stable CSS hooks without affecting other buttons.
+if st.button("📤", key="action_upload", help="Broşür yükle"):
+    upload_dialog()
+if st.button("✨", key="action_score", help="Puanla", disabled=df.empty):
+    score_dialog()
+if st.button("⚙️", key="action_manage", help="Yönetim"):
+    manage_dialog()
 
 feedback_autosave()
 if st.session_state.upload_stage == 1 and not st.session_state.upload_job:
