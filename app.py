@@ -46,13 +46,25 @@ header[data-testid="stHeader"],div[data-testid="stToolbar"],.stDeployButton,#Mai
 .deal-info-badge{display:inline-flex;align-items:center;max-width:100%;overflow-wrap:anywhere;padding:4px 10px;border-radius:999px;background:rgba(128,128,128,.14);border:1px solid rgba(128,128,128,.23);font-size:.77rem}
 .deal-info-badge a{color:inherit;text-decoration:underline}
 div[data-testid="stHorizontalBlock"]:has(.deal-row-marker){align-items:flex-start;gap:6px}
-div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child{flex:0 0 92px!important;min-width:92px!important}
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child{flex:0 0 160px!important;min-width:160px!important}
 div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) details{border-radius:12px;border:1px solid rgba(128,128,128,.22);background:rgba(128,128,128,.05)}
 div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) details summary{min-height:44px;padding:.55rem .7rem;font-size:.91rem}
 div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) button{min-height:44px;border-radius:12px}
 div[data-testid="stHorizontalBlock"]:has(.feedback-controls){gap:3px!important}
 .floating-tools{position:fixed;bottom:72px;right:18px;z-index:999}
 @media(max-width:600px){.block-container{padding-left:.55rem!important;padding-right:.55rem!important}}
+
+/* Keep the three date controls together, right aligned and vertically centered. */
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker){display:flex!important;align-items:center!important;justify-content:flex-end!important;gap:5px!important;width:100%!important}
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker)>div:first-child{margin-right:auto!important}
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker)>div:last-child{flex:0 0 210px!important;max-width:210px!important;min-width:0!important}
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker) div[data-testid="stHorizontalBlock"]:has(.date-pill){display:flex!important;flex-wrap:nowrap!important;align-items:center!important;justify-content:flex-end!important;gap:5px!important;width:100%!important}
+div[data-testid="stHorizontalBlock"]:has(.date-pill)>div{flex:0 0 auto!important;width:auto!important;min-width:0!important;align-self:center!important}
+div[data-testid="stHorizontalBlock"]:has(.date-pill) button{width:34px!important;height:38px!important;min-height:38px!important;padding:0!important}
+div[data-testid="stHorizontalBlock"]:has(.date-pill) .date-pill{height:38px!important;box-sizing:border-box!important;display:flex!important;align-items:center!important;justify-content:center!important}
+div[data-testid="stHorizontalBlock"]:has(.date-pill) div[data-testid="stElementContainer"]{margin:0!important;padding:0!important}
+div[data-testid="stHorizontalBlock"]:has(.date-pill) div[data-testid="stMarkdownContainer"] p{margin:0!important}
+@media(max-width:600px){div[data-testid="stHorizontalBlock"]:has(#date-row-marker)>div:last-child{flex-basis:195px!important;max-width:195px!important}}
 </style>''', unsafe_allow_html=True)
 
 class Meta(BaseModel):
@@ -558,7 +570,9 @@ if st.session_state.get("load_error"):
 
 
 def save_star_widget(idx):
-    set_feedback(idx, st.session_state[f"stars_{idx}"])
+    value = st.session_state.get(f"stars_{idx}")
+    if value is not None:
+        set_feedback(idx, value + 1)
 
 
 def save_direction_widget(idx):
@@ -923,32 +937,86 @@ def manage_dialog():
                 st.error(f"Sıfırlama başarısız: {exc}")
 
 
-@st.cache_data(ttl=604800, show_spinner=False)
-def product_photo(original_name):
-    """Best-effort first Bing Images photograph for exact NL/DE product name.
+def image_category_terms(original, turkish):
+    text = (str(original) + " " + str(turkish)).casefold()
+    groups = [
+        (r"cola|kola", ["cola", "kola", "soft drink", "frisdrank"]),
+        (r"banana|bananen|muz", ["banana", "bananen", "muz"]),
+        (r"melk|milk|süt|karnemelk", ["melk", "milk", "süt", "karnemelk"]),
+        (r"pindakaas|peanut|fıstık ezmesi", ["pindakaas", "peanut butter", "fıstık ezmesi"]),
+        (r"yoghurt|joghurt|yoğurt", ["yoghurt", "yogurt", "yoğurt"]),
+        (r"gehakt|kıyma|hackfleisch", ["gehakt", "kıyma", "hackfleisch"]),
+        (r"kaas|peynir|cheese", ["kaas", "peynir", "cheese"]),
+        (r"chocolade|çikolata", ["chocolade", "chocolate", "çikolata"]),
+        (r"brood|ekmek|bread", ["brood", "bread", "ekmek"]),
+    ]
+    for pattern, terms in groups:
+        if re.search(pattern, text):
+            return terms
+    # Fallback: only content words from the FULL original name, not the first word.
+    return [w for w in re.findall(r"[\wÀ-ÿ]+", str(original).casefold()) if len(w)>3][-3:]
 
-    Bing public HTML is not a supported API; it may change. No images are
-    invented, and the Commons fallback is used only if product search fails.
-    """
+
+def select_product_image(candidates, original, turkish):
+    """Reject semantically unrelated images even when Bing ranks them first."""
+    words = re.findall(r"[\wÀ-ÿ]+", str(original).casefold())
+    anchor = words[0] if words else ""
+    category_terms = image_category_terms(original, turkish)
+    ranked = []
+    for result in candidates:
+        title = str(result.get("t", "")).casefold()
+        source = str(result.get("purl", "")).casefold()
+        url = str(result.get("turl") or result.get("murl") or "")
+        if not url.startswith("https://"):
+            continue
+        text = title + " " + source
+        if not any(term in text for term in category_terms):
+            continue
+        hits = sum(1 for w in words if len(w) > 3 and w in text)
+        # Require product category plus at least one distinctive product token.
+        if hits < 1:
+            continue
+        ranked.append((hits + (2 if anchor and anchor in text else 0), result, url))
+    if not ranked:
+        return None
+    ranked.sort(key=lambda x: -x[0])
+    return ranked[0][2]
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def product_photo(original_name, turkish_name):
+    """Return a relevant inline image URL or None, never an unrelated first hit."""
     query = str(original_name).strip()[:110]
     if len(query) < 3:
         return None
-    search_url = "https://www.bing.com/images/search?" + urllib.parse.urlencode({"q": query, "first": 1})
+    terms = image_category_terms(query, turkish_name)
+    # Exact full name + product category makes a road image for Freeway Cola
+    # or a forest image for Rainforest Banana much less likely.
+    search_text = f'"{query}" "{terms[0]}" product verpakking'
+    search_url = "https://www.bing.com/images/async?" + urllib.parse.urlencode(
+        {"q": search_text, "mmasync": "1", "first": 1, "count": 35})
     try:
-        req = urllib.request.Request(search_url, headers={"User-Agent": "Mozilla/5.0 (compatible; MarketIndirimleri/1.0)"})
+        req = urllib.request.Request(search_url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=4) as response:
-            content = response.read(500000).decode("utf-8", "replace")
-        # Bing stores original image URLs in escaped murl metadata.
-        candidates = re.findall(r'&quot;murl&quot;:&quot;(https?[^&]+?)&quot;', content)
-        candidates += re.findall(r'"murl"\s*:\s*"(https?[^"\s]+)"', content)
-        for candidate in candidates:
-            url = html.unescape(candidate).replace("\\/", "/")
-            if url.startswith("https://") and not any(x in url.lower() for x in (".svg", ".gif", "bing.com/images")):
-                return (url, search_url, "Bing Görseller")
+            page = response.read(900000).decode("utf-8", "replace")
+        # Parse each image result's JSON metadata as one unit. Never take the
+        # first murl from an unrelated result without checking its title.
+        from html.parser import HTMLParser
+        class ImageLinks(HTMLParser):
+            def __init__(self):
+                super().__init__(); self.items=[]
+            def handle_starttag(self, tag, attrs):
+                if tag != "a": return
+                a=dict(attrs)
+                if "iusc" in a.get("class", "").split() and a.get("m"):
+                    try: self.items.append(json.loads(a["m"]))
+                    except (ValueError, TypeError): pass
+        parser=ImageLinks();parser.feed(page)
+        url=select_product_image(parser.items, original_name, turkish_name)
+        if url:
+            return (url, search_url, "Bing Görseller")
     except Exception:
         pass
-    # If indexed product images are unavailable, do not display a misleading
-    # generic photo; retain the exact-name search link for manual inspection.
     return None
 
 
@@ -958,10 +1026,10 @@ def render_rows(view):
         st.info("Bu filtrede ürün yok.")
         return
     limit = len(view) if st.session_state.show_all else 60
-    names = list(dict.fromkeys(view.iloc[:limit]["original_name"].fillna("").astype(str)))
+    names = list(dict.fromkeys((str(r["original_name"]), str(r["product_name_tr"])) for _,r in view.iloc[:limit].iterrows()))
     photos = {}
     with ThreadPoolExecutor(max_workers=8) as pool:
-        futures = {pool.submit(product_photo, name): name for name in names}
+        futures = {pool.submit(product_photo, *name): name for name in names}
         for future in as_completed(futures):
             try:
                 photos[futures[future]] = future.result()
@@ -987,17 +1055,17 @@ def render_rows(view):
                     st.info(str(r["score_reason_tr"]))
                 else:
                     st.caption("Henüz puanlanmadı")
-                photo = photos.get(str(r["original_name"]))
+                photo = photos.get((str(r["original_name"]), str(r["product_name_tr"])))
                 if photo:
                     st.image(photo[0], width=220)
                     st.caption(f"[Arama kaynağı: {photo[2]}]({photo[1]}) · Temsili ürün fotoğrafı")
         with b:
             stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
-            st.selectbox("Fırsat puanı", [1, 2, 3, 4, 5], index=stars-1,
-                         key=f"stars_{i}", format_func=lambda n: "★" * n + "☆" * (5-n),
-                         label_visibility="collapsed", help="AI kararının kalitesi: 1 çok kötü · 3 normal · 5 çok iyi",
-                         on_change=save_star_widget, args=(i,))
-            if st.session_state.get(f"stars_{i}", stars) <= 2:
+            if f"stars_{i}" not in st.session_state:
+                st.session_state[f"stars_{i}"] = stars-1
+            st.feedback("stars", key=f"stars_{i}",
+                        on_change=save_star_widget, args=(i,))
+            if (st.session_state.get(f"stars_{i}") if st.session_state.get(f"stars_{i}") is not None else stars-1) <= 1:
                 direction = str(r.get("score_direction", ""))
                 st.selectbox("Puan hangi yönde yanlış?", ["up", "down"],
                              index=["up", "down"].index(direction) if direction in ("up", "down") else None,
@@ -1018,7 +1086,8 @@ with right:
     dates = sorted(nav["_date"].dropna().unique().tolist())
     prev = [d for d in dates if d<st.session_state.day]
     nxt = [d for d in dates if d>st.session_state.day]
-    p,c,n = st.columns([1,3.2,1],vertical_alignment="center",gap="small")
+    st.markdown('<span id="date-row-marker" style="display:none"></span>', unsafe_allow_html=True)
+    p,c,n = st.columns([1,2.8,1],vertical_alignment="center",gap="small")
     with p:
         if st.button("◀",disabled=not prev):
             st.session_state.day=prev[-1];st.session_state.show_all=False;st.rerun()
