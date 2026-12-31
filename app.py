@@ -56,22 +56,15 @@ div[data-testid="stHorizontalBlock"]:has(.feedback-controls){gap:3px!important}
 @media(max-width:600px){.block-container{padding-left:.55rem!important;padding-right:.55rem!important}}
 
 
-/* Unified product card, with a left-aligned clickable header. */
-div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) div[data-testid="stVerticalBlockBorderWrapper"]:has(button[kind="secondary"]) button[kind="secondary"] {
-  justify-content:flex-start!important;text-align:left!important;
-  border:0!important;background:transparent!important;padding-left:4px!important;
+/* A single border around the product header and expanded details. */
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) button[kind="tertiary"] {
+  width:100%!important;justify-content:flex-start!important;text-align:left!important;
+  border:0!important;box-shadow:none!important;background:transparent!important;
+  padding:4px 2px!important;min-height:34px!important;border-radius:0!important;
 }
-div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) div[data-testid="stVerticalBlockBorderWrapper"]:has(button[kind="secondary"]) button[kind="secondary"] p {
-  text-align:left!important;width:100%!important;
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) button[kind="tertiary"] p {
+  width:100%!important;text-align:left!important;
 }
-/* Left-align product titles; keep star controls unchanged. */
-div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) > div:first-child button[kind="secondary"] {
-    text-align:left!important;justify-content:flex-start!important;
-}
-div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) > div:first-child button[kind="secondary"] p {
-    text-align:left!important;width:100%!important;
-}
-
 /* Keep the three date controls together, right aligned and vertically centered. */
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker){display:flex!important;align-items:center!important;justify-content:flex-end!important;gap:5px!important;width:100%!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker)>div:first-child{margin-right:auto!important}
@@ -1014,60 +1007,10 @@ def select_product_image(candidates, original, turkish):
     return None
 
 
-def ddg_token(page):
-    """Extract DuckDuckGo's undocumented image-search vqd token."""
-    for pattern in (r'vqd=[\"\']([^\"\'&]+)',
-                    r'vqd\s*[:=]\s*[\"\']([^\"\']+)',
-                    r'vqd%3D([a-zA-Z0-9_-]+)',
-                    r'[?&]vqd=([a-zA-Z0-9_-]+)'):
-        found = re.search(pattern, page)
-        if found:
-            return html.unescape(found.group(1))
-    return None
-
-
-def product_photo(original_name):
-    """Search DuckDuckGo Images using ONLY the full original product name."""
-    import http.cookiejar
-    query = str(original_name).strip()
-    link = "https://duckduckgo.com/?" + urllib.parse.urlencode({"q": query, "iax": "images", "ia": "images"})
-    if len(query) < 3:
-        return (None, link, "Ürün adı eksik")
-    headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
-               "Accept-Language": "nl-NL,nl;q=0.9,en;q=0.8", "Referer": "https://duckduckgo.com/"}
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-    try:
-        req = urllib.request.Request("https://duckduckgo.com/?" + urllib.parse.urlencode({"q": query, "ia": "images"}), headers=headers)
-        with opener.open(req, timeout=6) as response:
-            page = response.read(900000).decode("utf-8", "replace")
-        token = ddg_token(page)
-        if not token:
-            return (None, link, f"DuckDuckGo vqd token bulunamadı (HTML {len(page)} karakter)")
-        url = "https://duckduckgo.com/i.js?" + urllib.parse.urlencode({"l": "nl-nl", "o": "json", "q": query, "vqd": token, "f": ",,,", "p": "1"})
-        req = urllib.request.Request(url, headers={**headers, "Accept": "application/json"})
-        with opener.open(req, timeout=6) as response:
-            raw = response.read(1200000).decode("utf-8", "replace")
-            content_type = response.headers.get("Content-Type", "")
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
-            return (None, link, f"DuckDuckGo JSON dönmedi ({content_type or 'bilinmeyen tür'}, {len(raw)} karakter)")
-        results = data.get("results", [])
-        for item in results:
-            thumb = item.get("thumbnail") or item.get("image")
-            if isinstance(thumb, str) and thumb.startswith("https://"):
-                return (thumb, link, "DuckDuckGo Images")
-        return (None, link, f"DuckDuckGo sonuçlarda geçerli görsel yok ({len(results)} sonuç)")
-    except urllib.error.HTTPError as e:
-        return (None, link, f"DuckDuckGo HTTP {e.code}")
-    except Exception as e:
-        return (None, link, f"DuckDuckGo bağlantı hatası: {type(e).__name__}")
-
-
 
 # One background worker per app process. Never use Streamlit APIs in this worker.
 @st.cache_resource
-def photo_service():
+def photo_service_bing_v3():
     return {"pool": ThreadPoolExecutor(max_workers=1, thread_name_prefix="ddg-photo"),
             "lock": threading.Lock(), "jobs": {}, "results": {},
             "next_request": 0.0, "blocked_until": 0.0}
@@ -1117,13 +1060,13 @@ def photo_job(name, service):
     return bing_photo(name)
 
 
-def ddg_link(name):
-    return "https://duckduckgo.com/?" + urllib.parse.urlencode({"q": name, "iax": "images", "ia": "images"})
+def bing_link(name):
+    return "https://www.bing.com/images/search?" + urllib.parse.urlencode({"q": name})
 
 
 @st.fragment(run_every="2s")
 def photo_panel(name):
-    service = photo_service()
+    service = photo_service_bing_v3()
     with service["lock"]:
         result = service["results"].get(name)
         future = service["jobs"].get(name)
@@ -1132,7 +1075,7 @@ def photo_panel(name):
             try:
                 result = future.result()
             except Exception as exc:
-                result = (None, ddg_link(name), f"Arka plan hatası: {type(exc).__name__}")
+                result = (None, bing_link(name), f"Arka plan hatası: {type(exc).__name__}")
             service["results"][name] = result
             del service["jobs"][name]
             future = None
@@ -1172,23 +1115,22 @@ def render_rows(view):
             is_open = st.session_state.get(open_key, False)
             with st.container(border=True):
                 if st.button(f"{'▾' if is_open else '▸'}  {score} | {r['product_name_tr']} | {price_label}",
-                             key="toggle_" + open_key, use_container_width=True):
+                             key="toggle_" + open_key, use_container_width=True, type="tertiary"):
                     is_open = not is_open
                     st.session_state[open_key] = is_open
                 if is_open:
-                    with st.container():
-                        search = quote_plus(str(r["original_name"]))
-                        link = f"https://www.bing.com/images/search?q={search}"
-                        values = [f'<a href="{html.escape(link,quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(str(r["original_name"]))} ↗ Görseller</a>',html.escape(str(r["market"])),html.escape(str(r["folder_date"])),html.escape(str(r["category"]))]
-                        page = pd.to_numeric(r.get("source_page"),errors="coerce")
-                        if pd.notna(page) and page >= 1:
-                            values.append(f"📄 Sayfa {int(page)}")
-                        st.html('<div class="deal-info-badges">'+''.join(f'<span class="deal-info-badge">{v}</span>' for v in values)+'</div>')
-                        if str(r["score_reason_tr"]).strip():
-                            st.info(str(r["score_reason_tr"]))
-                        else:
-                            st.caption("Henüz puanlanmadı")
-                        photo_panel(str(r["original_name"]))
+                    search = quote_plus(str(r["original_name"]))
+                    link = f"https://www.bing.com/images/search?q={search}"
+                    values = [f'<a href="{html.escape(link,quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(str(r["original_name"]))} ↗ Görseller</a>',html.escape(str(r["market"])),html.escape(str(r["folder_date"])),html.escape(str(r["category"]))]
+                    page = pd.to_numeric(r.get("source_page"),errors="coerce")
+                    if pd.notna(page) and page >= 1:
+                        values.append(f"📄 Sayfa {int(page)}")
+                    st.html('<div class="deal-info-badges">'+''.join(f'<span class="deal-info-badge">{v}</span>' for v in values)+'</div>')
+                    if str(r["score_reason_tr"]).strip():
+                        st.info(str(r["score_reason_tr"]))
+                    else:
+                        st.caption("Henüz puanlanmadı")
+                    photo_panel(str(r["original_name"]))
         with b:
             stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
             if f"stars_{i}" not in st.session_state:
