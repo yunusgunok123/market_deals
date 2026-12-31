@@ -79,7 +79,7 @@ div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-
   align-items:center!important;
   justify-content:center!important;
   padding:0 4px!important;
-  margin:0!important;
+  margin:12px 0 0!important;
 }
 div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stFeedback"]{
   display:flex!important;
@@ -981,19 +981,23 @@ def image_category_terms(original, turkish):
 
 
 def select_product_image(candidates, original, turkish):
-    """Prefer the first image whose title mentions the product type."""
+    """Require product words in the image title, not generic words like HIGH."""
+    ignore = {"high", "low", "bio", "fresh", "new", "the", "and", "with", "of", "de", "van", "het", "100", "0"}
+    words = [w for w in re.findall(r"[\wÀ-ÿ]+", str(original).casefold())
+             if len(w) >= 4 and w not in ignore]
     terms = image_category_terms(original, turkish)
-    for result in candidates:
-        title = str(result.get("t") or "").casefold()
-        url = str(result.get("turl") or result.get("murl") or "")
-        if url.startswith("https://") and any(term.casefold() in title for term in terms):
+    for item in candidates:
+        title = str(item.get("t") or "").casefold()
+        url = str(item.get("turl") or item.get("murl") or "")
+        hits = sum(w in title for w in words)
+        if url.startswith("https://") and hits >= min(2, len(words)) and any(t in title for t in terms):
             return url
     return None
 
 
 @st.cache_data(ttl=21600, show_spinner=False)
 def product_photo(original_name, turkish_name):
-    """Search Bing and download an actual image, not a fragile hotlinked URL."""
+    """Fetch only Bing HTML metadata; the browser loads the thumbnail itself."""
     from html.parser import HTMLParser
 
     class BingImages(HTMLParser):
@@ -1001,45 +1005,30 @@ def product_photo(original_name, turkish_name):
             super().__init__()
             self.items = []
         def handle_starttag(self, tag, attrs):
-            if tag != "a":
-                return
-            attributes = dict(attrs)
-            if "iusc" in attributes.get("class", "").split() and attributes.get("m"):
-                try:
-                    self.items.append(json.loads(attributes["m"]))
-                except (ValueError, TypeError):
-                    pass
+            if tag == "a":
+                a = dict(attrs)
+                if "iusc" in a.get("class", "").split() and a.get("m"):
+                    try:
+                        self.items.append(json.loads(a["m"]))
+                    except (ValueError, TypeError):
+                        pass
 
     query = str(original_name).strip()[:110]
     if len(query) < 3:
         return None
-    category = image_category_terms(query, turkish_name)[0]
-    searches = [f"{query} {category}", f"{category} supermarket product"]
-    headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"}
-    for search in searches:
-        params = urllib.parse.urlencode({"q": search, "first": 1, "count": 35})
-        search_url = "https://www.bing.com/images/search?" + params
-        try:
-            request = urllib.request.Request(search_url, headers=headers)
-            with urllib.request.urlopen(request, timeout=8) as response:
-                page = response.read(1800000).decode("utf-8", "replace")
-            parser = BingImages()
-            parser.feed(page)
-            # The second search uses the product type, so avoid unrelated first hits.
-            image_url = select_product_image(parser.items, query, turkish_name)
-            if not image_url:
-                continue
-            # Download on the server: browser hotlink restrictions no longer matter.
-            request = urllib.request.Request(image_url, headers=headers)
-            with urllib.request.urlopen(request, timeout=8) as response:
-                kind = response.headers.get("Content-Type", "").lower()
-                if not kind.startswith("image/") or "svg" in kind:
-                    continue
-                image_bytes = response.read(2500001)
-            if 1000 <= len(image_bytes) <= 2500000:
-                return (image_bytes, search_url, "Bing Görseller")
-        except Exception:
-            continue
+    search = f"{query} {image_category_terms(query, turkish_name)[0]}"
+    search_url = "https://www.bing.com/images/search?" + urllib.parse.urlencode({"q": search})
+    try:
+        request = urllib.request.Request(search_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            page = response.read(1400000).decode("utf-8", "replace")
+        parser = BingImages()
+        parser.feed(page)
+        url = select_product_image(parser.items, query, turkish_name)
+        if url:
+            return (url, search_url, "Bing Görseller")
+    except Exception:
+        pass
     return None
 
 
