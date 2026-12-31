@@ -958,49 +958,29 @@ def image_category_terms(original, turkish):
 
 
 def select_product_image(candidates, original, turkish):
-    """Reject semantically unrelated images even when Bing ranks them first."""
-    words = re.findall(r"[\wÀ-ÿ]+", str(original).casefold())
-    anchor = words[0] if words else ""
-    category_terms = image_category_terms(original, turkish)
-    ranked = []
+    """Use the first Bing image result without semantic filtering."""
     for result in candidates:
-        title = str(result.get("t", "")).casefold()
-        source = str(result.get("purl", "")).casefold()
         url = str(result.get("turl") or result.get("murl") or "")
-        if not url.startswith("https://"):
-            continue
-        text = title + " " + source
-        if not any(term in text for term in category_terms):
-            continue
-        hits = sum(1 for w in words if len(w) > 3 and w in text)
-        # Require product category plus at least one distinctive product token.
-        if hits < 1:
-            continue
-        ranked.append((hits + (2 if anchor and anchor in text else 0), result, url))
-    if not ranked:
-        return None
-    ranked.sort(key=lambda x: -x[0])
-    return ranked[0][2]
+        if url.startswith(("https://", "http://")):
+            return url
+    return None
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def product_photo(original_name, turkish_name):
-    """Return a relevant inline image URL or None, never an unrelated first hit."""
+    """Display the first image from a search for the complete original product name."""
     query = str(original_name).strip()[:110]
     if len(query) < 3:
         return None
-    terms = image_category_terms(query, turkish_name)
-    # Exact full name + product category makes a road image for Freeway Cola
-    # or a forest image for Rainforest Banana much less likely.
-    search_text = f'"{query}" "{terms[0]}" product verpakking'
+    # Search the FULL original Dutch/German name, not just its first word.
+    search_text = f"{query} product"
     search_url = "https://www.bing.com/images/async?" + urllib.parse.urlencode(
-        {"q": search_text, "mmasync": "1", "first": 1, "count": 35})
+        {"q": search_text, "mmasync": "1", "first": 1, "count": 12})
     try:
         req = urllib.request.Request(search_url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=4) as response:
             page = response.read(900000).decode("utf-8", "replace")
-        # Parse each image result's JSON metadata as one unit. Never take the
-        # first murl from an unrelated result without checking its title.
+        # Extract Bing's first image metadata, without additional filtering.
         from html.parser import HTMLParser
         class ImageLinks(HTMLParser):
             def __init__(self):
@@ -1013,6 +993,11 @@ def product_photo(original_name, turkish_name):
                     except (ValueError, TypeError): pass
         parser=ImageLinks();parser.feed(page)
         url=select_product_image(parser.items, original_name, turkish_name)
+        if not url:
+            # Some Bing layouts expose image metadata outside a.iusc tags.
+            match = re.search(r'&quot;turl&quot;:&quot;(https?[^&]+)&quot;', page)
+            if match:
+                url = html.unescape(match.group(1))
         if url:
             return (url, search_url, "Bing Görseller")
     except Exception:
@@ -1036,7 +1021,7 @@ def render_rows(view):
             except Exception:
                 photos[futures[future]] = None
     for i,r in view.iloc[:limit].iterrows():
-        a,b = st.columns([7,1.7],vertical_alignment="center",gap="small")
+        a,b = st.columns([7,1.7],vertical_alignment="top",gap="small")
         with a:
             st.markdown('<span class="deal-row-marker" style="display:none"></span>',unsafe_allow_html=True)
             score = f"{int(r['priority_score'])}/10" if pd.notna(r["priority_score"]) else "—"
@@ -1060,19 +1045,20 @@ def render_rows(view):
                     st.image(photo[0], width=220)
                     st.caption(f"[Arama kaynağı: {photo[2]}]({photo[1]}) · Temsili ürün fotoğrafı")
         with b:
-            stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
-            if f"stars_{i}" not in st.session_state:
-                st.session_state[f"stars_{i}"] = stars-1
-            st.feedback("stars", key=f"stars_{i}",
-                        on_change=save_star_widget, args=(i,))
-            if (st.session_state.get(f"stars_{i}") if st.session_state.get(f"stars_{i}") is not None else stars-1) <= 1:
-                direction = str(r.get("score_direction", ""))
-                st.selectbox("Puan hangi yönde yanlış?", ["up", "down"],
-                             index=["up", "down"].index(direction) if direction in ("up", "down") else None,
-                             placeholder="Artmalı / Azalmalı", key=f"direction_{i}",
-                             format_func=lambda x: "⬆️ Artmalı" if x == "up" else "⬇️ Azalmalı",
-                             help="Bu ürünün AI puanı artırılmalı mı, azaltılmalı mı?",
-                             label_visibility="collapsed", on_change=save_direction_widget, args=(i,))
+            with st.container(border=True):
+                stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
+                if f"stars_{i}" not in st.session_state:
+                    st.session_state[f"stars_{i}"] = stars-1
+                st.feedback("stars", key=f"stars_{i}",
+                            on_change=save_star_widget, args=(i,))
+                if (st.session_state.get(f"stars_{i}") if st.session_state.get(f"stars_{i}") is not None else stars-1) <= 1:
+                    direction = str(r.get("score_direction", ""))
+                    st.selectbox("Puan hangi yönde yanlış?", ["up", "down"],
+                                 index=["up", "down"].index(direction) if direction in ("up", "down") else None,
+                                 placeholder="Artmalı / Azalmalı", key=f"direction_{i}",
+                                 format_func=lambda x: "⬆️ Artmalı" if x == "up" else "⬇️ Azalmalı",
+                                 help="Bu ürünün AI puanı artırılmalı mı, azaltılmalı mı?",
+                                 label_visibility="collapsed", on_change=save_direction_widget, args=(i,))
     if len(view)>limit and st.button(f"Tümünü Göster (+{len(view)-limit})"):
         st.session_state.show_all=True;st.rerun()
 
