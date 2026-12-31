@@ -297,7 +297,7 @@ def read_sheet():
         else:
             raise
     if raw is None:
-        raw = pd.DataFrame(columns=COLS)
+        raise RuntimeError("Google Sheets bos yanit verdi; kayitlar korunuyor.")
     for c in COLS:
         if c not in raw:
             raw[c] = ""
@@ -311,12 +311,31 @@ def read_sheet():
     df["user_stars"] = pd.to_numeric(df["user_stars"], errors="coerce")
     df.loc[~df["user_stars"].between(1, 5), "user_stars"] = float("nan")
     df["category"] = df["category"].map(norm_category)
-    df = df[df["deal_price"].ge(0.10)].reset_index(drop=True)
+    # Never silently discard sheet rows: filtering is a view concern, not storage.
+    df = df.reset_index(drop=True)
     df["_date"] = df["folder_date"].map(parse_date)
     return df
 
 
-def save_sheet(df):
+def save_sheet(df, *, allow_delete=False):
+    """Fail closed: no empty, stale or shrinking writes without explicit permission."""
+    if st.session_state.get("load_error"):
+        raise RuntimeError("Sheets okuma hatasi var; yazma engellendi: " + str(st.session_state.load_error))
+    if df is None or df.empty:
+        raise RuntimeError("Bos tablo Google Sheets'e yazilamaz.")
+    current = gsheets().read(worksheet="deals", ttl=0)
+    if current is None:
+        raise RuntimeError("Google Sheets okuma bos dondu; yazma iptal.")
+    if len(current) > len(df) and not allow_delete:
+        raise RuntimeError(f"Veri kaybi korumasi: Sheets {len(current)} satir, yeni veri {len(df)} satir. Yazma iptal.")
+    if len(current) and not allow_delete:
+        key_cols = ["market", "folder_date", "original_name", "deal_price", "unit_size"]
+        if all(k in current.columns and k in df.columns for k in key_cols):
+            def row_keys(frame):
+                return {tuple(str(v).strip().casefold() for v in row) for row in frame[key_cols].fillna("").itertuples(index=False, name=None)}
+            missing = row_keys(current) - row_keys(df)
+            if missing:
+                raise RuntimeError(f"Veri kaybi korumasi: {len(missing)} mevcut urun kaybolacak. Yazma iptal.")
     out = df[COLS].copy()
     out["priority_score"] = pd.to_numeric(out["priority_score"], errors="coerce").apply(lambda x: int(x) if pd.notna(x) else "")
     gsheets().update(worksheet="deals", data=out)
@@ -325,6 +344,7 @@ def save_sheet(df):
 
 def refresh():
     st.session_state.df = read_sheet().copy()
+    st.session_state.load_error = None
     st.session_state.dirty = set()
     st.session_state.feedback_due = None
 
@@ -903,9 +923,14 @@ def score_dialog():
 def upload_dialog():
     uploaded = st.file_uploader("PDF broşürü", type=["pdf"], key="pdf_upload")
     if uploaded is None:
-        st.session_state.upload_stage = 0
-        return
-    pdf = uploaded.getvalue()
+        if st.session_state.upload_stage == 1 and st.session_state.get("upload_pdf"):
+            pdf = st.session_state.upload_pdf
+        else:
+            st.session_state.upload_stage = 0
+            return
+    else:
+        pdf = uploaded.getvalue()
+        st.session_state.upload_pdf = pdf
     file_hash = hashlib.sha256(pdf).hexdigest()[:16]
     if st.session_state.upload_hash != file_hash:
         st.session_state.upload_hash = file_hash
@@ -958,7 +983,7 @@ def processing_dialog():
         else:
             existing = set(tuple(str(v).strip().casefold() for v in vals) for vals in base[keys].itertuples(index=False,name=None))
             rows = rows[[tuple(str(v).strip().casefold() for v in vals) not in existing for vals in rows[keys].itertuples(index=False,name=None)]]
-        save_sheet(pd.concat([base,rows],ignore_index=True))
+        save_sheet(pd.concat([base,rows],ignore_index=True), allow_delete=(mode == "Mevcut broşürü değiştir"))
         refresh()
         st.session_state.day = dt
         st.session_state.upload_job = None
@@ -1017,7 +1042,7 @@ def manage_dialog():
             choice = st.selectbox("Silinecek broşür",[f"{r.market} | {r.folder_date}" for r in summary.itertuples()])
             if st.checkbox("Kalıcı olarak sil") and st.button("Broşürü Sil"):
                 market, dt = choice.split(" | ",1)
-                save_sheet(df[~((df["market"]==market)&(df["folder_date"]==dt))]);refresh();st.rerun()
+                save_sheet(df[~((df["market"]==market)&(df["folder_date"]==dt))], allow_delete=True);refresh();st.rerun()
     with b:
         st.markdown("**Puanlama:** 1–5 yıldız ürünün değil, AI kararının kalitesini belirtir. 3 yıldız normaldir. 1–2 yıldızda puanın artması mı azalması mı gerektiği ayrıca sorulur.")
         st.markdown("**Otomatik kayıt:** Son yıldız değişiminden 10 saniye sonra.")
@@ -1035,16 +1060,7 @@ def manage_dialog():
                 st.success("deals ve model_weights yapısı hazır.")
             except Exception as exc:
                 st.error(f"Kurulum başarısız: {exc}")
-        st.warning("Aşağıdaki işlem bütün kayıtları ve öğrenilmiş katsayıları kalıcı olarak siler.")
-        confirmation = st.checkbox("Tüm verilerin silinmesini onaylıyorum", key="reset_confirm")
-        if st.button("Tüm Sheets verilerini sıfırla ve hazırla", disabled=not confirmation, type="secondary"):
-            try:
-                initialize_spreadsheet(True)
-                refresh()
-                st.success("İki sayfa temizlendi ve başlıklar oluşturuldu.")
-                st.rerun()
-            except Exception as exc:
-                st.error(f"Sıfırlama başarısız: {exc}")
+        st.info("Güvenlik nedeniyle toplu veri sıfırlama uygulamadan kaldırıldı.")
 
 
 def image_category_terms(original, turkish):
@@ -1310,6 +1326,8 @@ with buttons[3]:
         refresh();st.rerun()
 
 feedback_autosave()
+if st.session_state.upload_stage == 1 and not st.session_state.upload_job:
+    upload_dialog()
 if st.session_state.upload_job and st.session_state.upload_stage==2:
     processing_dialog()
 elif st.session_state.score_job or st.session_state.score_active:
