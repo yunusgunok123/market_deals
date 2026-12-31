@@ -65,6 +65,28 @@ div[data-testid="stHorizontalBlock"]:has(.date-pill) .date-pill{height:38px!impo
 div[data-testid="stHorizontalBlock"]:has(.date-pill) div[data-testid="stElementContainer"]{margin:0!important;padding:0!important}
 div[data-testid="stHorizontalBlock"]:has(.date-pill) div[data-testid="stMarkdownContainer"] p{margin:0!important}
 @media(max-width:600px){div[data-testid="stHorizontalBlock"]:has(#date-row-marker)>div:last-child{flex-basis:195px!important;max-width:195px!important}}
+
+/* Compact star rating: same height, radius and subtle background as product header. */
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stVerticalBlockBorderWrapper"]{
+  border-radius:12px!important;
+  background:rgba(128,128,128,.05)!important;
+  border-color:rgba(128,128,128,.22)!important;
+}
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stVerticalBlockBorderWrapper"]>div{
+  padding:5px 7px!important;
+  gap:0!important;
+}
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stFeedback"]{
+  min-height:32px!important;
+  display:flex!important;
+  align-items:center!important;
+  justify-content:center!important;
+}
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker)>div:last-child [data-testid="stFeedback"] button{
+  min-height:30px!important;
+  height:30px!important;
+  padding:2px!important;
+}
 </style>''', unsafe_allow_html=True)
 
 class Meta(BaseModel):
@@ -958,29 +980,41 @@ def image_category_terms(original, turkish):
 
 
 def select_product_image(candidates, original, turkish):
-    """Use the first Bing image result without semantic filtering."""
+    """Choose an image whose Bing result title identifies the actual product.
+
+    Bing's first image is NOT necessarily the first result of Google Images.
+    Reject irrelevant results instead of displaying a misleading picture.
+    """
+    original_words = [w for w in re.findall(r"[\wÀ-ÿ]+", str(original).casefold()) if len(w) >= 4]
+    category = image_category_terms(original, turkish)
     for result in candidates:
+        title = str(result.get("t") or "").casefold()
+        source = str(result.get("purl") or "").casefold()
         url = str(result.get("turl") or result.get("murl") or "")
-        if url.startswith(("https://", "http://")):
+        if not url.startswith("https://"):
+            continue
+        text = title + " " + source
+        # Require a product-type word and at least one word from the full name.
+        if any(term.casefold() in text for term in category) and any(w in text for w in original_words):
             return url
     return None
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def product_photo(original_name, turkish_name):
-    """Display the first image from a search for the complete original product name."""
+    """Display a matching image, or no image when Bing results are unrelated."""
     query = str(original_name).strip()[:110]
     if len(query) < 3:
         return None
     # Search the FULL original Dutch/German name, not just its first word.
-    search_text = f"{query} product"
+    search_text = f"{query} {image_category_terms(query, turkish_name)[0]}"
     search_url = "https://www.bing.com/images/async?" + urllib.parse.urlencode(
         {"q": search_text, "mmasync": "1", "first": 1, "count": 12})
     try:
         req = urllib.request.Request(search_url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=4) as response:
             page = response.read(900000).decode("utf-8", "replace")
-        # Extract Bing's first image metadata, without additional filtering.
+        # Bing metadata includes image titles needed to avoid unrelated pictures.
         from html.parser import HTMLParser
         class ImageLinks(HTMLParser):
             def __init__(self):
@@ -993,11 +1027,6 @@ def product_photo(original_name, turkish_name):
                     except (ValueError, TypeError): pass
         parser=ImageLinks();parser.feed(page)
         url=select_product_image(parser.items, original_name, turkish_name)
-        if not url:
-            # Some Bing layouts expose image metadata outside a.iusc tags.
-            match = re.search(r'&quot;turl&quot;:&quot;(https?[^&]+)&quot;', page)
-            if match:
-                url = html.unescape(match.group(1))
         if url:
             return (url, search_url, "Bing Görseller")
     except Exception:
