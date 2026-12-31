@@ -56,15 +56,21 @@ div[data-testid="stHorizontalBlock"]:has(.feedback-controls){gap:3px!important}
 @media(max-width:600px){.block-container{padding-left:.55rem!important;padding-right:.55rem!important}}
 
 
-/* A single border around the product header and expanded details. */
-div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) button[kind="tertiary"] {
+/* Original compact expander appearance: one border, left chevron and title. */
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.product-card-marker) {
+  border-radius:11px!important;
+}
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.product-card-marker) button[kind="tertiary"],
+div[class*="st-key-toggle_deal_open_"] button {
   width:100%!important;justify-content:flex-start!important;text-align:left!important;
   border:0!important;box-shadow:none!important;background:transparent!important;
-  padding:4px 2px!important;min-height:34px!important;border-radius:0!important;
+  padding:0!important;min-height:28px!important;border-radius:0!important;
 }
-div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) button[kind="tertiary"] p {
-  width:100%!important;text-align:left!important;
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.product-card-marker) button[kind="tertiary"] p,
+div[class*="st-key-toggle_deal_open_"] button p {
+  text-align:left!important;width:100%!important;margin:0!important;
 }
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.product-card-marker) [data-testid="stVerticalBlock"] {gap:.55rem!important;}
 /* Keep the three date controls together, right aligned and vertically centered. */
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker){display:flex!important;align-items:center!important;justify-content:flex-end!important;gap:5px!important;width:100%!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker)>div:first-child{margin-right:auto!important}
@@ -1010,8 +1016,8 @@ def select_product_image(candidates, original, turkish):
 
 # One background worker per app process. Never use Streamlit APIs in this worker.
 @st.cache_resource
-def photo_service_bing_v3():
-    return {"pool": ThreadPoolExecutor(max_workers=1, thread_name_prefix="ddg-photo"),
+def photo_service_bing_v4():
+    return {"pool": ThreadPoolExecutor(max_workers=1, thread_name_prefix="bing-photo"),
             "lock": threading.Lock(), "jobs": {}, "results": {},
             "next_request": 0.0, "blocked_until": 0.0}
 
@@ -1039,10 +1045,28 @@ def bing_photo(name):
             status = response.status
             content_type = response.headers.get("Content-Type", "")
         parser = Cards(); parser.feed(body)
-        for item in parser.items:
-            url = item.get("turl") or item.get("murl")
-            if isinstance(url, str) and url.startswith("https://"):
-                return (url, link, "Bing Images")
+        # Validate actual image bytes. A valid search URL may be blocked by its CDN.
+        failures = []
+        from io import BytesIO
+        from PIL import Image
+        for item in parser.items[:5]:
+            for url in (item.get("turl"), item.get("murl")):
+                if not isinstance(url, str) or not url.startswith("https://"):
+                    continue
+                try:
+                    img_req = urllib.request.Request(url, headers={
+                        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
+                        "Referer": "https://www.bing.com/"})
+                    with urllib.request.urlopen(img_req, timeout=5) as image_response:
+                        content = image_response.read(1800000)
+                    image = Image.open(BytesIO(content))
+                    image.verify()
+                    if len(content) > 1000:
+                        return (content, link, "Bing Images")
+                except Exception as exc:
+                    failures.append(f"{type(exc).__name__}: {str(exc)[:45]}")
+        if parser.items:
+            return (None, link, f"Bing {len(parser.items)} sonuç buldu ancak resimler indirilemedi: {'; '.join(failures[:3])}")
         excerpt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))[:170]
         return (None, link, f"Bing HTTP {status}; {content_type}; kart={len(parser.items)}; HTML={len(body)}; yanıt: {excerpt}")
     except urllib.error.HTTPError as exc:
@@ -1066,7 +1090,7 @@ def bing_link(name):
 
 @st.fragment(run_every="2s")
 def photo_panel(name):
-    service = photo_service_bing_v3()
+    service = photo_service_bing_v4()
     with service["lock"]:
         result = service["results"].get(name)
         future = service["jobs"].get(name)
@@ -1114,6 +1138,7 @@ def render_rows(view):
             open_key = "deal_open_" + hashlib.sha256(f"{i}|{r['original_name']}|{r['market']}".encode("utf-8")).hexdigest()[:20]
             is_open = st.session_state.get(open_key, False)
             with st.container(border=True):
+                st.html('<span class="product-card-marker" style="display:none"></span>')
                 if st.button(f"{'▾' if is_open else '▸'}  {score} | {r['product_name_tr']} | {price_label}",
                              key="toggle_" + open_key, use_container_width=True, type="tertiary"):
                     is_open = not is_open
