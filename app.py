@@ -1056,12 +1056,14 @@ def render_rows(view):
     names = list(dict.fromkeys(str(r["original_name"]) for _,r in view.iloc[:limit].iterrows()))
     photos = {}
     with ThreadPoolExecutor(max_workers=6) as pool:
-        futures = {pool.submit(product_photo, *name): name for name in names}
+        futures = {pool.submit(product_photo, name): name for name in names}
         for future in as_completed(futures):
             try:
                 photos[futures[future]] = future.result()
-            except Exception:
-                photos[futures[future]] = None
+            except Exception as exc:
+                query = futures[future]
+                link = "https://duckduckgo.com/?" + urllib.parse.urlencode({"q": query, "iax": "images", "ia": "images"})
+                photos[query] = (None, link, f"Uygulama hatası: {type(exc).__name__}: {str(exc)[:140]}")
     for i,r in view.iloc[:limit].iterrows():
         a,b = st.columns([7,1.7],vertical_alignment="top",gap="small")
         with a:
