@@ -233,6 +233,12 @@ div[class*="st-key-action_manage"] button {
     font-size:.72rem!important;padding:5px 5px!important;height:36px!important;
   }
 }
+
+/* Align date navigation with market select at every viewport width.
+   The nested date columns have an extra top offset in Streamlit. */
+div[data-testid="stHorizontalBlock"]:has(#date-row-marker) > div:last-child {
+  transform:translateY(-8px)!important;
+}
 </style>''', unsafe_allow_html=True)
 
 class Meta(BaseModel):
