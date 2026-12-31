@@ -134,10 +134,10 @@ div[data-testid="stVerticalBlockBorderWrapper"]:has(div[class*="st-key-toggle_de
 }
 div[class*="st-key-toggle_deal_open_"] button,
 div[class*="st-key-toggle_deal_open_"] [data-testid^="stBaseButton"] {
-  display:flex!important;width:100%!important;min-height:42px!important;
+  display:flex!important;width:100%!important;min-height:34px!important;
   justify-content:flex-start!important;text-align:left!important;
   background:transparent!important;border:0!important;box-shadow:none!important;
-  padding:6px 2px!important;border-radius:0!important;
+  padding:3px 2px!important;border-radius:0!important;
 }
 div[class*="st-key-toggle_deal_open_"] button p {text-align:left!important;width:100%!important;}
 
@@ -1222,7 +1222,7 @@ def render_rows(view):
             price_label = f"**{up}**" if is_unit_only else f"**€{r['deal_price']:.2f}** {r['unit_size']}" + (f" ({up})" if up else "")
             open_key = "deal_open_" + hashlib.sha256(f"{i}|{r['original_name']}|{r['market']}".encode("utf-8")).hexdigest()[:20]
             is_open = st.session_state.get(open_key, False)
-            if st.button(f"{'▾' if is_open else '▸'}  {score} | {r['product_name_tr']} | {price_label}",
+            if st.button(f"{score} | {r['product_name_tr']} | {price_label}",
                          key="toggle_" + open_key, use_container_width=True, type="tertiary"):
                 is_open = not is_open
                 st.session_state[open_key] = is_open
