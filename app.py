@@ -123,6 +123,24 @@ div[class*="st-key-rate_open_"] button {white-space:nowrap!important;min-width:0
   }
   div[class*="st-key-rate_open_"] button {font-size:.78rem!important;}
 }
+
+/* Product rows: compact, subtle background, full-width tap target. */
+div[data-testid="stVerticalBlockBorderWrapper"]:has(div[class*="st-key-toggle_deal_open_"]) {
+  padding:0 12px!important;background:rgba(128,128,128,.035)!important;
+  border:1px solid rgba(128,128,128,.23)!important;border-radius:11px!important;
+}
+div[data-testid="stVerticalBlockBorderWrapper"]:has(div[class*="st-key-toggle_deal_open_"]) [data-testid="stVerticalBlock"] {
+  gap:.35rem!important;
+}
+div[class*="st-key-toggle_deal_open_"] button,
+div[class*="st-key-toggle_deal_open_"] [data-testid^="stBaseButton"] {
+  display:flex!important;width:100%!important;min-height:42px!important;
+  justify-content:flex-start!important;text-align:left!important;
+  background:transparent!important;border:0!important;box-shadow:none!important;
+  padding:6px 2px!important;border-radius:0!important;
+}
+div[class*="st-key-toggle_deal_open_"] button p {text-align:left!important;width:100%!important;}
+
 /* Keep the three date controls together, right aligned and vertically centered. */
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker){display:flex!important;align-items:center!important;justify-content:flex-end!important;gap:5px!important;width:100%!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker)>div:first-child{margin-right:auto!important}
@@ -1175,67 +1193,48 @@ def photo_panel(name):
 
 
 
-@st.dialog("Ürün Puanlaması")
-def rate_product_dialog(idx):
-    row = st.session_state.df.loc[idx]
-    st.markdown(f"**{row['product_name_tr']}**")
-    st.caption("Bu indirim ne kadar iyi?")
-    stars = int(row["user_stars"]) if pd.notna(row["user_stars"]) else 3
-    key = f"stars_{idx}"
-    if key not in st.session_state:
-        st.session_state[key] = stars - 1
-    st.feedback("stars", key=key, on_change=save_star_widget, args=(idx,))
-    selected = st.session_state.get(key)
-    if selected is not None and selected <= 1:
-        direction = str(st.session_state.df.at[idx, "score_direction"])
-        st.selectbox("Puan hangi yönde yanlış?", ["up", "down"],
-                     index=["up", "down"].index(direction) if direction in ("up", "down") else None,
-                     placeholder="Artmalı / Azalmalı", key=f"direction_{idx}",
-                     format_func=lambda x: "⬆️ Artmalı" if x == "up" else "⬇️ Azalmalı",
-                     on_change=save_direction_widget, args=(idx,))
-    if st.button("Kapat", use_container_width=True):
-        st.rerun()
-
-
 def render_rows(view):
     if view.empty:
         st.info("Bu filtrede ürün yok.")
         return
     limit = len(view) if st.session_state.show_all else 60
     for i,r in view.iloc[:limit].iterrows():
-        a,b = st.columns([7,1.7],vertical_alignment="top",gap="small")
-        with a:
-            st.markdown('<span class="deal-row-marker" style="display:none"></span>',unsafe_allow_html=True)
+        with st.container(border=True):
             score = f"{int(r['priority_score'])}/10" if pd.notna(r["priority_score"]) else "—"
             up = unit_text(r)
             is_unit_only = (not str(r["unit_size"]).strip() and up and abs(float(r["deal_price"])-float(normalized_unit_price(r["deal_price"],"",r["price_per_kg_or_l"])[0] or 0)) < .01)
             price_label = f"**{up}**" if is_unit_only else f"**€{r['deal_price']:.2f}** {r['unit_size']}" + (f" ({up})" if up else "")
             open_key = "deal_open_" + hashlib.sha256(f"{i}|{r['original_name']}|{r['market']}".encode("utf-8")).hexdigest()[:20]
             is_open = st.session_state.get(open_key, False)
-            with st.container(border=True):
-                st.html('<span class="product-card-marker" style="display:none"></span>')
-                if st.button(f"{'▾' if is_open else '▸'}  {score} | {r['product_name_tr']} | {price_label}",
-                             key="toggle_" + open_key, use_container_width=True, type="tertiary"):
-                    is_open = not is_open
-                    st.session_state[open_key] = is_open
-                if is_open:
-                    search = quote_plus(str(r["original_name"]))
-                    link = f"https://www.bing.com/images/search?q={search}"
-                    values = [f'<a href="{html.escape(link,quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(str(r["original_name"]))} ↗ Görseller</a>',html.escape(str(r["market"])),html.escape(str(r["folder_date"])),html.escape(str(r["category"]))]
-                    page = pd.to_numeric(r.get("source_page"),errors="coerce")
-                    if pd.notna(page) and page >= 1:
-                        values.append(f"📄 Sayfa {int(page)}")
-                    st.html('<div class="deal-info-badges">'+''.join(f'<span class="deal-info-badge">{v}</span>' for v in values)+'</div>')
-                    if str(r["score_reason_tr"]).strip():
-                        st.info(str(r["score_reason_tr"]))
-                    else:
-                        st.caption("Henüz puanlanmadı")
-                    photo_panel(str(r["original_name"]))
-        with b:
-            stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
-            if st.button(f"⭐ {stars}/5", key=f"rate_open_{i}", use_container_width=True,
-                         help="Ürünü puanla"):
-                rate_product_dialog(i)
+            if st.button(f"{'▾' if is_open else '▸'}  {score} | {r['product_name_tr']} | {price_label}",
+                         key="toggle_" + open_key, use_container_width=True, type="tertiary"):
+                is_open = not is_open
+                st.session_state[open_key] = is_open
+            if is_open:
+                search = quote_plus(str(r["original_name"]))
+                link = f"https://www.bing.com/images/search?q={search}"
+                values = [f'<a href="{html.escape(link,quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(str(r["original_name"]))} ↗ Görseller</a>',html.escape(str(r["market"])),html.escape(str(r["folder_date"])),html.escape(str(r["category"]))]
+                page = pd.to_numeric(r.get("source_page"),errors="coerce")
+                if pd.notna(page) and page >= 1:
+                    values.append(f"📄 Sayfa {int(page)}")
+                st.html('<div class="deal-info-badges">'+''.join(f'<span class="deal-info-badge">{v}</span>' for v in values)+'</div>')
+                stars = int(r["user_stars"]) if pd.notna(r["user_stars"]) else 3
+                if f"stars_{i}" not in st.session_state:
+                    st.session_state[f"stars_{i}"] = stars - 1
+                st.feedback("stars", key=f"stars_{i}", on_change=save_star_widget, args=(i,))
+                selected_stars = st.session_state.get(f"stars_{i}")
+                if selected_stars is not None and selected_stars <= 1:
+                    direction = str(st.session_state.df.at[i, "score_direction"])
+                    st.selectbox("Puan hangi yönde yanlış?", ["up", "down"],
+                                 index=["up", "down"].index(direction) if direction in ("up", "down") else None,
+                                 placeholder="Artmalı / Azalmalı", key=f"direction_{i}",
+                                 format_func=lambda x: "⬆️ Artmalı" if x == "up" else "⬇️ Azalmalı",
+                                 on_change=save_direction_widget, args=(i,))
+                if str(r["score_reason_tr"]).strip():
+                    st.info(str(r["score_reason_tr"]))
+                else:
+                    st.caption("Henüz puanlanmadı")
+                photo_panel(str(r["original_name"]))
     if len(view)>limit and st.button(f"Tümünü Göster (+{len(view)-limit})"):
         st.session_state.show_all=True;st.rerun()
 
