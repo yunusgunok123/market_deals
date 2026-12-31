@@ -71,6 +71,27 @@ div[class*="st-key-toggle_deal_open_"] button p {
   text-align:left!important;width:100%!important;margin:0!important;
 }
 div[data-testid="stVerticalBlockBorderWrapper"]:has(.product-card-marker) [data-testid="stVerticalBlock"] {gap:.55rem!important;}
+
+/* Target Streamlit's rendered button wrapper, not an assumed kind attribute. */
+div[class*="st-key-toggle_deal_open_"] button,
+div[class*="st-key-toggle_deal_open_"] [data-testid^="stBaseButton"],
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) > div:first-child button {
+  display:flex!important;justify-content:flex-start!important;text-align:left!important;
+  border:0!important;box-shadow:none!important;background:transparent!important;
+  min-height:30px!important;padding:0!important;
+}
+div[class*="st-key-toggle_deal_open_"] button p,
+div[data-testid="stHorizontalBlock"]:has(.deal-row-marker) > div:first-child button p {
+  text-align:left!important;width:100%!important;
+}
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.product-card-marker) {
+  padding:8px 12px!important;
+}
+/* Center only images within the product card. */
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.product-card-marker) [data-testid="stImage"] {
+  width:fit-content!important;max-width:100%!important;margin-inline:auto!important;
+}
+
 /* Keep the three date controls together, right aligned and vertically centered. */
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker){display:flex!important;align-items:center!important;justify-content:flex-end!important;gap:5px!important;width:100%!important}
 div[data-testid="stHorizontalBlock"]:has(#date-row-marker)>div:first-child{margin-right:auto!important}
@@ -1016,8 +1037,8 @@ def select_product_image(candidates, original, turkish):
 
 # One background worker per app process. Never use Streamlit APIs in this worker.
 @st.cache_resource
-def photo_service_bing_v4():
-    return {"pool": ThreadPoolExecutor(max_workers=1, thread_name_prefix="bing-photo"),
+def photo_service_bing_v5():
+    return {"pool": ThreadPoolExecutor(max_workers=2, thread_name_prefix="bing-photo"),
             "lock": threading.Lock(), "jobs": {}, "results": {},
             "next_request": 0.0, "blocked_until": 0.0}
 
@@ -1049,7 +1070,7 @@ def bing_photo(name):
         failures = []
         from io import BytesIO
         from PIL import Image
-        for item in parser.items[:5]:
+        for item in parser.items[:3]:
             for url in (item.get("turl"), item.get("murl")):
                 if not isinstance(url, str) or not url.startswith("https://"):
                     continue
@@ -1057,7 +1078,7 @@ def bing_photo(name):
                     img_req = urllib.request.Request(url, headers={
                         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
                         "Referer": "https://www.bing.com/"})
-                    with urllib.request.urlopen(img_req, timeout=5) as image_response:
+                    with urllib.request.urlopen(img_req, timeout=3) as image_response:
                         content = image_response.read(1800000)
                     image = Image.open(BytesIO(content))
                     image.verify()
@@ -1079,7 +1100,7 @@ def bing_photo(name):
 def photo_job(name, service):
     with service["lock"]:
         wait = max(0.0, service["next_request"] - time.monotonic())
-        service["next_request"] = time.monotonic() + wait + 8.0
+        service["next_request"] = time.monotonic() + wait + 3.0
     if wait: time.sleep(wait)
     return bing_photo(name)
 
@@ -1088,9 +1109,9 @@ def bing_link(name):
     return "https://www.bing.com/images/search?" + urllib.parse.urlencode({"q": name})
 
 
-@st.fragment(run_every="2s")
+@st.fragment(run_every="1s")
 def photo_panel(name):
-    service = photo_service_bing_v4()
+    service = photo_service_bing_v5()
     with service["lock"]:
         result = service["results"].get(name)
         future = service["jobs"].get(name)
